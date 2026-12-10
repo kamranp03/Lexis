@@ -1,36 +1,35 @@
 import { useState, useMemo } from 'react';
-import { ChevronUp, ChevronDown } from 'lucide-react';
+import { ArrowUp, ArrowDown, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { QueryResult } from '../../api/client';
-
-interface Props {
-  result: QueryResult;
-}
 
 const PAGE_SIZE = 100;
 
-export function SQLTable({ result }: Props) {
+function cell(v: unknown) {
+  if (v === null || v === undefined) return <span className="italic text-ink-faint">NULL</span>;
+  if (typeof v === 'boolean') return <span className="font-mono text-[11.5px] text-ink-muted">{String(v)}</span>;
+  if (typeof v === 'object') return <span className="font-mono text-[11.5px] text-ink-muted">{JSON.stringify(v)}</span>;
+  return String(v);
+}
+
+export function SQLTable({ result }: { result: QueryResult }) {
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState('');
 
   const columns = result.columns || [];
-  const rows = result.rows || [];
+  const rows = useMemo(() => result.rows || [], [result.rows]);
 
   const filtered = useMemo(() => {
     if (!filter) return rows;
     const q = filter.toLowerCase();
-    return rows.filter(row =>
-      Object.values(row).some(v => String(v).toLowerCase().includes(q))
-    );
+    return rows.filter((row) => Object.values(row).some((v) => String(v).toLowerCase().includes(q)));
   }, [rows, filter]);
 
   const sorted = useMemo(() => {
     if (!sortCol) return filtered;
     return [...filtered].sort((a, b) => {
-      const av = a[sortCol] ?? '';
-      const bv = b[sortCol] ?? '';
-      const cmp = String(av).localeCompare(String(bv), undefined, { numeric: true });
+      const cmp = String(a[sortCol] ?? '').localeCompare(String(b[sortCol] ?? ''), undefined, { numeric: true });
       return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [filtered, sortCol, sortDir]);
@@ -39,51 +38,42 @@ export function SQLTable({ result }: Props) {
   const totalPages = Math.ceil(sorted.length / PAGE_SIZE);
 
   const toggleSort = (col: string) => {
-    if (sortCol === col) {
-      setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortCol(col);
-      setSortDir('asc');
-    }
+    if (sortCol === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSortCol(col); setSortDir('asc'); }
   };
 
   if (columns.length === 0) {
-    return (
-      <div className="p-4 text-sm text-[var(--text-secondary)]">
-        Query executed successfully. {result.row_count} row(s) affected.
-      </div>
-    );
+    return <div className="p-4 text-[12.5px] text-ink-muted">Statement executed. {result.row_count} row(s) affected.</div>;
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Filter + info */}
-      <div className="flex items-center gap-3 px-4 py-2 border-b border-[var(--border)]">
-        <input
-          value={filter}
-          onChange={e => { setFilter(e.target.value); setPage(0); }}
-          placeholder="Filter results..."
-          className="px-2 py-1 text-xs border border-[var(--border)] rounded bg-[var(--bg-primary)] focus:outline-none focus:border-[var(--accent)] w-48"
-        />
-        <span className="text-xs text-[var(--text-tertiary)]">
-          {sorted.length} row{sorted.length !== 1 ? 's' : ''}
-        </span>
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-3 border-b border-line px-3 py-2">
+        <label className="flex h-7 w-56 items-center gap-2 rounded-[6px] border border-line bg-subtle px-2 text-ink-faint focus-within:border-accent">
+          <Search size={12} />
+          <input value={filter} onChange={(e) => { setFilter(e.target.value); setPage(0); }} placeholder="Filter rows" className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-ink-faint" />
+        </label>
+        <span className="text-[11.5px] text-ink-faint tnum">{sorted.length} of {rows.length} rows · {columns.length} columns</span>
+
+        {totalPages > 1 && (
+          <div className="ml-auto flex items-center gap-1">
+            <button className="icon-btn h-7 w-7" disabled={page === 0} onClick={() => setPage((p) => p - 1)} aria-label="Previous page"><ChevronLeft size={14} /></button>
+            <span className="text-[11.5px] text-ink-muted tnum">{page + 1} / {totalPages}</span>
+            <button className="icon-btn h-7 w-7" disabled={page >= totalPages - 1} onClick={() => setPage((p) => p + 1)} aria-label="Next page"><ChevronRight size={14} /></button>
+          </div>
+        )}
       </div>
 
-      {/* Table */}
-      <div className="flex-1 overflow-auto">
-        <table className="w-full text-sm border-collapse">
-          <thead className="sticky top-0 bg-[var(--bg-secondary)]">
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full border-collapse text-[12.5px]">
+          <thead className="sticky top-0 z-10 bg-subtle">
             <tr>
-              {columns.map(col => (
-                <th
-                  key={col}
-                  onClick={() => toggleSort(col)}
-                  className="px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] border-b border-[var(--border)] cursor-pointer hover:bg-[var(--bg-hover)] select-none whitespace-nowrap"
-                >
+              <th className="w-10 border-b border-r border-line px-2 py-2 text-right text-[11px] font-normal text-ink-faint">#</th>
+              {columns.map((col) => (
+                <th key={col} onClick={() => toggleSort(col)} className="cursor-pointer select-none whitespace-nowrap border-b border-r border-line px-3 py-2 text-left text-[12px] font-medium text-ink-muted last:border-r-0 hover:bg-hover">
                   <span className="flex items-center gap-1">
                     {col}
-                    {sortCol === col && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+                    {sortCol === col && (sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
                   </span>
                 </th>
               ))}
@@ -91,32 +81,16 @@ export function SQLTable({ result }: Props) {
           </thead>
           <tbody>
             {paged.map((row, i) => (
-              <tr key={i} className="hover:bg-[var(--bg-hover)] transition-colors">
-                {columns.map(col => (
-                  <td key={col} className="px-3 py-1.5 border-b border-[var(--border)] text-xs whitespace-nowrap max-w-xs truncate">
-                    {row[col] === null ? <span className="text-[var(--text-tertiary)] italic">NULL</span> : String(row[col])}
-                  </td>
+              <tr key={i} className="hover:bg-subtle">
+                <td className="border-b border-r border-line px-2 py-1.5 text-right text-[11px] text-ink-faint tnum">{page * PAGE_SIZE + i + 1}</td>
+                {columns.map((col) => (
+                  <td key={col} className="max-w-xs truncate whitespace-nowrap border-b border-r border-line px-3 py-1.5 text-ink-2 last:border-r-0">{cell(row[col])}</td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2 px-4 py-2 border-t border-[var(--border)]">
-          <button disabled={page === 0} onClick={() => setPage(p => p - 1)}
-            className="px-2 py-1 text-xs rounded border border-[var(--border)] disabled:opacity-30 hover:bg-[var(--bg-hover)]">
-            Prev
-          </button>
-          <span className="text-xs text-[var(--text-secondary)]">{page + 1} / {totalPages}</span>
-          <button disabled={page >= totalPages - 1} onClick={() => setPage(p => p + 1)}
-            className="px-2 py-1 text-xs rounded border border-[var(--border)] disabled:opacity-30 hover:bg-[var(--bg-hover)]">
-            Next
-          </button>
-        </div>
-      )}
     </div>
   );
 }

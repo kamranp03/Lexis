@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X, Loader2, Lock } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { createConnection, updateConnection, getConnections, getDrivers, type Drivers } from '../../api/client';
+import { ENGINES, type EngineId } from '../../lib/engines';
+import { EngineTile } from '../../components/brand/EngineTile';
 
 type Tab = 'form' | 'uri';
 
 export function ConnectionModal() {
-  const { showConnectionModal, setShowConnectionModal, setConnections, editingConnection, setEditingConnection } = useAppStore();
+  const { showConnectionModal, setShowConnectionModal, setConnections, editingConnection, setEditingConnection, setActiveConnection, connections } = useAppStore();
   const isEdit = !!editingConnection;
 
   const [tab, setTab] = useState<Tab>('form');
@@ -15,7 +17,7 @@ export function ConnectionModal() {
   const [error, setError] = useState('');
 
   const [name, setName] = useState('');
-  const [dbType, setDbType] = useState('postgresql');
+  const [dbType, setDbType] = useState<EngineId>('postgresql');
   const [host, setHost] = useState('localhost');
   const [port, setPort] = useState('5432');
   const [username, setUsername] = useState('');
@@ -23,190 +25,143 @@ export function ConnectionModal() {
   const [database, setDatabase] = useState('');
   const [uri, setUri] = useState('');
 
-  // Populate form when editing
+  /* eslint-disable react-hooks/set-state-in-effect -- form is seeded from the connection being edited */
   useEffect(() => {
-    if (editingConnection) {
-      setName(editingConnection.name);
-      setDbType(editingConnection.db_type);
-      const cfg = editingConnection.config;
-      if (cfg.uri) {
-        setUri(cfg.uri);
-        setTab('uri');
-      } else {
-        setHost(cfg.host || 'localhost');
-        setPort(String(cfg.port || 5432));
-        setUsername(cfg.username || '');
-        setPassword(cfg.password || '');
-        setDatabase(cfg.database || '');
-        setTab('form');
-      }
+    if (!editingConnection) return;
+    setName(editingConnection.name);
+    setDbType(editingConnection.db_type);
+    const cfg = editingConnection.config;
+    if (cfg.uri) { setUri(cfg.uri); setTab('uri'); }
+    else {
+      setHost(cfg.host || 'localhost'); setPort(String(cfg.port || ENGINES[editingConnection.db_type]?.port || ''));
+      setUsername(cfg.username || ''); setPassword(cfg.password || ''); setDatabase(cfg.database || ''); setTab('form');
     }
   }, [editingConnection]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
-  useEffect(() => {
-    if (showConnectionModal) getDrivers().then(setDrivers).catch(console.error);
-  }, [showConnectionModal]);
-
-  useEffect(() => {
-    if (!editingConnection) {
-      const defaults: Record<string, string> = { postgresql: '5432', mysql: '3306', mongodb: '27017', oracle: '1521' };
-      setPort(defaults[dbType] || '5432');
-    }
-  }, [dbType]);
-
-  if (!showConnectionModal) return null;
+  useEffect(() => { if (showConnectionModal) getDrivers().then(setDrivers).catch(() => {}); }, [showConnectionModal]);
 
   const resetForm = () => {
     setName(''); setDbType('postgresql'); setHost('localhost'); setPort('5432');
-    setUsername(''); setPassword(''); setDatabase(''); setUri(''); setError('');
+    setUsername(''); setPassword(''); setDatabase(''); setUri(''); setError(''); setTab('form');
     setEditingConnection(null);
+  };
+
+  const close = () => { setShowConnectionModal(false); resetForm(); };
+
+  useEffect(() => {
+    if (!showConnectionModal) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  if (!showConnectionModal) return null;
+
+  const pickEngine = (id: EngineId) => {
+    setDbType(id);
+    if (!isEdit) setPort(ENGINES[id].port);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    setError('');
+    setLoading(true); setError('');
     try {
-      const config = tab === 'uri'
-        ? { uri }
-        : { host, port: parseInt(port), username, password, database };
-      if (isEdit && editingConnection) {
-        await updateConnection(editingConnection.id, { name, db_type: dbType, config });
-      } else {
-        await createConnection({ name, db_type: dbType, config });
-      }
+      const config = tab === 'uri' ? { uri } : { host, port: parseInt(port), username, password, database };
+      let saved;
+      if (isEdit && editingConnection) saved = await updateConnection(editingConnection.id, { name, db_type: dbType, config });
+      else saved = await createConnection({ name, db_type: dbType, config });
       const updated = await getConnections();
       setConnections(updated);
-      resetForm();
-      setShowConnectionModal(false);
+      if (!isEdit && connections.length === 0 && saved) setActiveConnection(saved);
+      close();
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { detail?: string } }; message?: string })
-        ?.response?.data?.detail || (err instanceof Error ? err.message : 'Failed to save connection');
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+        || (err instanceof Error ? err.message : 'Failed to save connection');
       setError(msg);
     }
     setLoading(false);
   };
 
-  const inputBase = "w-full px-3 py-2 text-sm rounded-md outline-none transition-colors";
-  const inputSt = { border: '1px solid var(--border)', background: 'var(--bg-secondary)', color: 'var(--text-primary)' } as React.CSSProperties;
-  const lbl = { display: 'block', fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 4 } as React.CSSProperties;
-  const focusIn = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement>) => { e.currentTarget.style.borderColor = 'var(--accent)'; };
-  const focusOut = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement>) => { e.currentTarget.style.borderColor = 'var(--border)'; };
+  const uriHint: Record<EngineId, string> = {
+    postgresql: 'postgresql://user:password@host:5432/database',
+    mysql: 'mysql://user:password@host:3306/database',
+    mongodb: 'mongodb+srv://user:password@cluster.example.net/database',
+    oracle: 'oracle://user:password@host:1521/service',
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.45)' }}>
-      <div className="w-full max-w-md rounded-xl shadow-2xl" style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)' }}>
-
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: '1px solid var(--border)' }}>
-          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{isEdit ? 'Edit Connection' : 'New Connection'}</h2>
-          <button onClick={() => { setShowConnectionModal(false); resetForm(); }}
-            className="p-1.5 rounded-md transition-colors" style={{ color: 'var(--text-tertiary)' }}
-            onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-hover)')}
-            onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
-            <X size={14} />
-          </button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div className="w-full max-w-[520px] overflow-hidden rounded-[14px] border border-line bg-surface shadow-e3" role="dialog" aria-modal="true" aria-labelledby="conn-title">
+        <div className="flex items-start justify-between px-6 pb-4 pt-5">
+          <div>
+            <h2 id="conn-title" className="font-display text-[17px] font-medium tracking-[-0.01em] text-ink">{isEdit ? 'Edit connection' : 'Add a database'}</h2>
+            <p className="mt-0.5 text-[12.5px] text-ink-muted">{isEdit ? 'Update how Lexis reaches this database.' : 'Choose an engine, then enter connection details.'}</p>
+          </div>
+          <button onClick={close} className="icon-btn" aria-label="Close"><X size={15} /></button>
         </div>
 
-        {/* Driver badges */}
-        {drivers && (
-          <div className="px-5 pt-4 flex flex-wrap gap-2">
-            {Object.entries(drivers).map(([key, available]) => (
-              <span key={key} className="text-[11px] px-2.5 py-0.5 rounded-full font-medium" style={{
-                background: available ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.07)',
-                color: available ? 'var(--success)' : 'var(--text-tertiary)',
-                border: `1px solid ${available ? 'rgba(34,197,94,0.3)' : 'var(--border)'}`,
-                textDecoration: available ? 'none' : 'line-through',
-              }}>
-                {key}
-              </span>
-            ))}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="px-5 py-4 space-y-4">
-          <div>
-            <label style={lbl}>Connection Name</label>
-            <input value={name} onChange={e => setName(e.target.value)} placeholder="My Database" required
-              className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
-          </div>
-
-          <div>
-            <label style={lbl}>Database Type</label>
-            <select value={dbType} onChange={e => setDbType(e.target.value)}
-              className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut}>
-              <option value="postgresql">PostgreSQL</option>
-              <option value="mysql">MySQL</option>
-              <option value="mongodb">MongoDB</option>
-              <option value="oracle">Oracle</option>
-            </select>
-          </div>
-
-          {/* Tab toggle */}
-          <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)' }}>
-            {(['form', 'uri'] as Tab[]).map(t => (
-              <button key={t} type="button" onClick={() => setTab(t)}
-                className="flex-1 py-1.5 text-xs font-medium transition-colors"
-                style={{
-                  background: tab === t ? 'var(--bg-hover)' : 'transparent',
-                  color: tab === t ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                  borderRight: t === 'form' ? '1px solid var(--border)' : 'none',
-                }}>
-                {t === 'form' ? 'Form' : 'Connection URI'}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'form' ? (
-            <>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label style={lbl}>Host</label>
-                  <input value={host} onChange={e => setHost(e.target.value)} className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
-                </div>
-                <div>
-                  <label style={lbl}>Port</label>
-                  <input value={port} onChange={e => setPort(e.target.value)} className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label style={lbl}>Username</label>
-                  <input value={username} onChange={e => setUsername(e.target.value)} className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
-                </div>
-                <div>
-                  <label style={lbl}>Password</label>
-                  <input type="password" value={password} onChange={e => setPassword(e.target.value)} className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
-                </div>
-              </div>
-              <div>
-                <label style={lbl}>Database</label>
-                <input value={database} onChange={e => setDatabase(e.target.value)} className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
-              </div>
-            </>
-          ) : (
+        <form onSubmit={handleSubmit}>
+          <div className="space-y-4 px-6 pb-5">
             <div>
-              <label style={lbl}>Connection URI</label>
-              <input value={uri} onChange={e => setUri(e.target.value)}
-                placeholder="postgresql://user:pass@localhost:5432/mydb"
-                className={inputBase} style={inputSt} onFocus={focusIn} onBlur={focusOut} />
+              <span className="label">Engine</span>
+              <div className="grid grid-cols-4 gap-2">
+                {(Object.keys(ENGINES) as EngineId[]).map((id) => {
+                  const unavailable = drivers ? !drivers[id] : false;
+                  const on = dbType === id;
+                  return (
+                    <button
+                      type="button"
+                      key={id}
+                      onClick={() => pickEngine(id)}
+                      title={unavailable ? 'Driver not installed on the server' : ENGINES[id].label}
+                      className={`flex flex-col items-center gap-1.5 rounded-[10px] border px-2 py-3 text-[12px] transition-colors ${on ? 'border-accent bg-accent-soft text-ink' : 'border-line text-ink-muted hover:border-line-strong hover:bg-subtle'} ${unavailable ? 'opacity-50' : ''}`}
+                    >
+                      <EngineTile id={id} size={30} />
+                      {ENGINES[id].label}
+                    </button>
+                  );
+                })}
+              </div>
+              {drivers && !drivers[dbType] && <p className="mt-2 text-[12px] text-warn">The {ENGINES[dbType].label} driver isn’t installed on the server, so this connection may fail.</p>}
             </div>
-          )}
 
-          {error && (
-            <p className="text-xs rounded-md px-3 py-2"
-              style={{ color: 'var(--error)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)' }}>
-              {error}
-            </p>
-          )}
+            <div>
+              <label className="label" htmlFor="conn-name">Name</label>
+              <input id="conn-name" className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Production orders" required autoFocus />
+            </div>
 
-          <button type="submit" disabled={loading || !name}
-            className="w-full py-2 text-sm font-semibold text-white rounded-md disabled:opacity-50 transition-colors"
-            style={{ background: 'var(--accent)' }}
-            onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--accent-hover)'; }}
-            onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--accent)'; }}>
-            {loading ? (isEdit ? 'Saving...' : 'Adding...') : (isEdit ? 'Save Changes' : 'Add Connection')}
-          </button>
+            <div className="seg w-full">
+              <button type="button" className="flex-1 justify-center" data-active={tab === 'form'} onClick={() => setTab('form')}>Host details</button>
+              <button type="button" className="flex-1 justify-center" data-active={tab === 'uri'} onClick={() => setTab('uri')}>Connection URI</button>
+            </div>
+
+            {tab === 'form' ? (
+              <div className="grid grid-cols-6 gap-3">
+                <div className="col-span-4"><label className="label">Host</label><input className="field" value={host} onChange={(e) => setHost(e.target.value)} /></div>
+                <div className="col-span-2"><label className="label">Port</label><input className="field tnum" value={port} onChange={(e) => setPort(e.target.value)} /></div>
+                <div className="col-span-3"><label className="label">Username</label><input className="field" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" /></div>
+                <div className="col-span-3"><label className="label">Password</label><input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></div>
+                <div className="col-span-6"><label className="label">Database</label><input className="field" value={database} onChange={(e) => setDatabase(e.target.value)} placeholder={dbType === 'oracle' ? 'Service name' : 'Database name'} /></div>
+              </div>
+            ) : (
+              <div>
+                <label className="label">Connection URI</label>
+                <input className="field font-mono text-[12px]" value={uri} onChange={(e) => setUri(e.target.value)} placeholder={uriHint[dbType]} />
+              </div>
+            )}
+
+            {error && <p className="rounded-[8px] border border-neg/20 bg-neg-bg px-3 py-2 text-[12.5px] text-neg">{error}</p>}
+          </div>
+
+          <div className="flex items-center gap-2 border-t border-line bg-subtle px-6 py-3.5">
+            <span className="flex items-center gap-1.5 text-[11.5px] text-ink-faint"><Lock size={11} /> Stored on your Lexis server</span>
+            <button type="button" className="btn btn-ghost ml-auto" onClick={close}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={loading || !name}>
+              {loading && <Loader2 size={13} className="animate-spin" />}
+              {isEdit ? 'Save changes' : 'Add database'}
+            </button>
+          </div>
         </form>
       </div>
     </div>

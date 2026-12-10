@@ -1,9 +1,13 @@
 import { create } from 'zustand';
-import type { Connection, QueryResult, HistoryEntry, TableInfo } from '../api/client';
+import { getTableDetail, type Connection, type QueryResult, type HistoryEntry, type TableInfo, type TableDetail } from '../api/client';
 
-type SidebarTab = 'connections' | 'schema' | 'history';
+export type View = 'databases' | 'schema' | 'console' | 'history';
 
 interface AppState {
+  // Navigation
+  view: View;
+  setView: (v: View) => void;
+
   // Connections
   connections: Connection[];
   activeConnection: Connection | null;
@@ -17,16 +21,18 @@ interface AppState {
   setQueryResult: (r: QueryResult | null) => void;
   isExecuting: boolean;
   setIsExecuting: (v: boolean) => void;
-
-  // Sidebar
-  sidebarTab: SidebarTab;
-  setSidebarTab: (t: SidebarTab) => void;
-  sidebarOpen: boolean;
-  setSidebarOpen: (v: boolean) => void;
+  notes: string;
+  setNotes: (n: string) => void;
 
   // Schema
   tables: TableInfo[];
   setTables: (t: TableInfo[]) => void;
+  tablesLoading: boolean;
+  setTablesLoading: (v: boolean) => void;
+  tableDetails: Record<string, TableDetail>;
+  setTableDetail: (name: string, d: TableDetail) => void;
+  focusTable: string | null;
+  setFocusTable: (t: string | null) => void;
 
   // History
   history: HistoryEntry[];
@@ -43,17 +49,19 @@ interface AppState {
   toggleDarkMode: () => void;
 }
 
+const savedView = (localStorage.getItem('lexis-view') as View) || 'databases';
+
 export const useAppStore = create<AppState>((set) => ({
+  view: ['databases', 'schema', 'console', 'history'].includes(savedView) ? savedView : 'databases',
+  setView: (view) => { localStorage.setItem('lexis-view', view); set({ view }); },
+
   connections: [],
   activeConnection: null,
   setConnections: (connections) => set({ connections }),
   setActiveConnection: (activeConnection) => {
-    if (activeConnection) {
-      localStorage.setItem('dbpro-active-conn', String(activeConnection.id));
-    } else {
-      localStorage.removeItem('dbpro-active-conn');
-    }
-    set({ activeConnection });
+    if (activeConnection) localStorage.setItem('dbpro-active-conn', String(activeConnection.id));
+    else localStorage.removeItem('dbpro-active-conn');
+    set({ activeConnection, tables: [], tableDetails: {}, focusTable: null, queryResult: null, notes: '' });
   },
 
   queryText: '',
@@ -62,14 +70,17 @@ export const useAppStore = create<AppState>((set) => ({
   setQueryResult: (queryResult) => set({ queryResult }),
   isExecuting: false,
   setIsExecuting: (isExecuting) => set({ isExecuting }),
-
-  sidebarTab: 'connections',
-  setSidebarTab: (sidebarTab) => set({ sidebarTab }),
-  sidebarOpen: true,
-  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+  notes: '',
+  setNotes: (notes) => set({ notes }),
 
   tables: [],
   setTables: (tables) => set({ tables }),
+  tablesLoading: false,
+  setTablesLoading: (tablesLoading) => set({ tablesLoading }),
+  tableDetails: {},
+  setTableDetail: (name, d) => set((s) => ({ tableDetails: { ...s.tableDetails, [name]: d } })),
+  focusTable: null,
+  setFocusTable: (focusTable) => set({ focusTable }),
 
   history: [],
   setHistory: (history) => set({ history }),
@@ -87,3 +98,21 @@ export const useAppStore = create<AppState>((set) => ({
     return { darkMode: next };
   }),
 }));
+
+/** Load (and cache) a table's detail for the active connection. */
+const inflight = new Map<string, Promise<TableDetail | null>>();
+export async function ensureTableDetail(connId: number, name: string): Promise<TableDetail | null> {
+  const st = useAppStore.getState();
+  if (st.tableDetails[name]) return st.tableDetails[name];
+  const key = `${connId}:${name}`;
+  if (!inflight.has(key)) {
+    inflight.set(key, getTableDetail(connId, name)
+      .then((d) => {
+        if (useAppStore.getState().activeConnection?.id === connId) useAppStore.getState().setTableDetail(name, d);
+        return d;
+      })
+      .catch(() => null)
+      .finally(() => inflight.delete(key)));
+  }
+  return inflight.get(key)!;
+}

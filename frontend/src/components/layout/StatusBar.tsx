@@ -1,40 +1,31 @@
 import { useAppStore } from '../../stores/appStore';
-
-const DB_COLOR: Record<string, string> = {
-  postgresql: '#3b82f6', mongodb: '#22c55e', mysql: '#f97316', oracle: '#ef4444',
-};
-const DB_SHORT: Record<string, string> = {
-  postgresql: 'PG', mongodb: 'MG', mysql: 'MY', oracle: 'ORA',
-};
+import { engine, hostLabel } from '../../lib/engines';
 
 export function StatusBar() {
-  const { activeConnection, queryResult, isExecuting } = useAppStore();
-  const dbColor = activeConnection ? (DB_COLOR[activeConnection.db_type] || '#888') : '#888';
-  const dbShort = activeConnection ? (DB_SHORT[activeConnection.db_type] || activeConnection.db_type.toUpperCase()) : '';
+  const { activeConnection, queryResult, isExecuting, connections, tables } = useAppStore();
 
   return (
-    <div
-      className="h-6 flex items-center justify-between px-4 text-[11px] select-none shrink-0"
-      style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-sidebar)' }}
-    >
-      <div className="flex items-center gap-2">
-        {activeConnection ? (
-          <>
-            <span style={{ color: 'var(--text-secondary)' }}>{activeConnection.name}</span>
-            <span className="font-bold" style={{ color: dbColor }}>{dbShort}</span>
-          </>
-        ) : (
-          <span style={{ color: 'var(--text-tertiary)' }}>No connection selected</span>
-        )}
-      </div>
-      <div className="flex items-center gap-3" style={{ color: 'var(--text-tertiary)' }}>
-        {isExecuting && <span>Executing...</span>}
-        {queryResult && !isExecuting && (
-          queryResult.error
-            ? <span style={{ color: 'var(--error)' }}>Error</span>
-            : <><span>{queryResult.row_count} rows</span><span>·</span><span>{queryResult.execution_ms}ms</span></>
-        )}
-      </div>
-    </div>
+    <footer className="flex h-7 shrink-0 select-none items-center gap-4 border-t border-line bg-surface px-4 text-[11px] text-ink-faint">
+      {activeConnection ? (
+        <span className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: engine(activeConnection.db_type).color }} />
+          <span className="text-ink-muted">{activeConnection.name}</span>
+          <span>·</span>
+          <span>{hostLabel(activeConnection.config)}</span>
+        </span>
+      ) : (
+        <span>No database selected</span>
+      )}
+      {activeConnection && <span className="tnum">{tables.length} objects</span>}
+
+      <span className="ml-auto flex items-center gap-3 tnum">
+        {isExecuting && <span className="text-accent">Running…</span>}
+        {queryResult && !isExecuting && (queryResult.error
+          ? <span className="text-neg">Last query failed</span>
+          : <span>{queryResult.row_count} rows · {queryResult.execution_ms} ms</span>)}
+        <span>{connections.length} connections</span>
+        <span>UTF-8</span>
+      </span>
+    </footer>
   );
 }
