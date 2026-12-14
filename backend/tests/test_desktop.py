@@ -120,3 +120,31 @@ def test_open_url_only_known_sites(client, monkeypatch):
     for bad in ["http://ollama.com", "https://evil.com", "file:///C:/Windows/system32/calc.exe", "https://ollama.com.evil.com/"]:
         assert client.post("/api/system/open-url", json={"url": bad}).status_code == 400
     assert opened == ["https://ollama.com/download"]
+
+
+def test_slow_database_does_not_freeze_server(client, monkeypatch):
+    """A database that takes long to answer must not block other requests."""
+    import asyncio
+    import time
+
+    import httpx
+
+    from app.main import app
+
+    monkeypatch.setattr("app.routers.schema._pg_list_tables", lambda config: time.sleep(1.5) or [])
+    conn = client.post("/api/connections", json={
+        "name": "slow", "db_type": "postgresql",
+        "config": {"host": "127.0.0.1", "port": 1, "username": "u", "password": "p", "database": "d"},
+    }).json()
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            start = time.monotonic()
+            slow = asyncio.create_task(c.get(f"/api/schema/{conn['id']}/tables"))
+            await asyncio.sleep(0.2)  # let the slow request reach the database call
+            assert (await c.get("/api/status")).status_code == 200
+            fast = time.monotonic() - start  # blocked loop → ≥ 1.5 s
+            assert (await slow).status_code == 200
+            return fast
+
+    assert asyncio.run(run()) < 1.0

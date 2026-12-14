@@ -226,15 +226,31 @@ function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
   c: Connection; active: boolean; health?: { state: Health; message?: string };
   onOpen: (v: 'schema' | 'console') => void; onEdit: () => void; onTest: () => void; onDelete: () => void;
 }) {
-  const [menu, setMenu] = useState(false);
+  // Menu position on screen (fixed), so the table card can't clip it; null = closed.
+  const [menu, setMenu] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const ref = useRef<HTMLTableCellElement>(null);
 
+  const openMenu = (button: HTMLElement) => {
+    if (menu) { setMenu(null); return; }
+    const r = button.getBoundingClientRect();
+    const right = window.innerWidth - r.right;
+    // Not enough room below → open upward
+    setMenu(window.innerHeight - r.bottom < 150 ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right });
+  };
+
   useEffect(() => {
     if (!menu) return;
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) { setMenu(false); setConfirm(false); } };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    const close = () => { setMenu(null); setConfirm(false); };
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true); // a fixed menu would float away from its row
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
   }, [menu]);
 
   return (
@@ -259,14 +275,14 @@ function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
         <div className="flex items-center justify-end gap-1">
           <button className="btn btn-ghost btn-sm" onClick={() => onOpen('schema')}><Workflow size={13} /> Schema</button>
           <button className="btn btn-ghost btn-sm" onClick={() => onOpen('console')}><SquareTerminal size={13} /> Query</button>
-          <button className="icon-btn" data-active={menu} onClick={() => setMenu(!menu)} aria-label="More actions"><MoreHorizontal size={15} /></button>
+          <button className="icon-btn" data-active={!!menu} onClick={(e) => openMenu(e.currentTarget)} aria-label="More actions"><MoreHorizontal size={15} /></button>
         </div>
         {menu && (
-          <div className="absolute right-4 top-[calc(100%-6px)] z-20 w-48 rounded-[10px] border border-line bg-surface p-1 shadow-e3">
-            <MenuItem icon={<Pencil size={13} />} onClick={() => { setMenu(false); onEdit(); }}>Edit connection</MenuItem>
-            <MenuItem icon={<Activity size={13} />} onClick={() => { setMenu(false); onTest(); }}>Test connection</MenuItem>
+          <div className="fixed z-50 w-48 rounded-[10px] border border-line bg-surface p-1 shadow-e3" style={menu}>
+            <MenuItem icon={<Pencil size={13} />} onClick={() => { setMenu(null); onEdit(); }}>Edit connection</MenuItem>
+            <MenuItem icon={<Activity size={13} />} onClick={() => { setMenu(null); onTest(); }}>Test connection</MenuItem>
             <div className="my-1 h-px bg-line" />
-            <MenuItem danger icon={<Trash2 size={13} />} onClick={() => { if (confirm) { setMenu(false); onDelete(); } else setConfirm(true); }}>
+            <MenuItem danger icon={<Trash2 size={13} />} onClick={() => { if (confirm) { setMenu(null); onDelete(); } else setConfirm(true); }}>
               {confirm ? 'Click again to delete' : 'Delete'}
             </MenuItem>
           </div>

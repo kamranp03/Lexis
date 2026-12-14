@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -15,16 +17,10 @@ router = APIRouter(prefix="/api/schema", tags=["schema"])
 async def list_tables(conn_id: int, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
     conn_orm = await get_owned_connection(db, conn_id, user)
     config = ConnectionConfig.model_validate_json(conn_orm.config)
+    # Database calls block, so they run in a worker thread: a slow or unreachable
+    # database must never freeze the server for everyone else.
     try:
-        if conn_orm.db_type == "postgresql":
-            return _pg_list_tables(config)
-        elif conn_orm.db_type == "mysql":
-            return _mysql_list_tables(config)
-        elif conn_orm.db_type == "oracle":
-            return _oracle_list_tables(config)
-        elif conn_orm.db_type == "mongodb":
-            return _mongo_list_collections(config)
-        raise HTTPException(400, "Unsupported db type")
+        return await asyncio.to_thread(_list_tables, conn_orm.db_type, config)
     except HTTPException:
         raise
     except Exception as e:
@@ -36,22 +32,35 @@ async def table_detail(conn_id: int, table_name: str, db: AsyncSession = Depends
     conn_orm = await get_owned_connection(db, conn_id, user)
     config = ConnectionConfig.model_validate_json(conn_orm.config)
     try:
-        if conn_orm.db_type == "postgresql":
-            return _pg_table_detail(config, table_name)
-        elif conn_orm.db_type == "mysql":
-            return _mysql_table_detail(config, table_name)
-        elif conn_orm.db_type == "oracle":
-            return _oracle_table_detail(config, table_name)
-        elif conn_orm.db_type == "mongodb":
-            return _mongo_collection_detail(config, table_name)
-        raise HTTPException(400, "Unsupported db type")
+        return await asyncio.to_thread(_table_detail, conn_orm.db_type, config, table_name)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(400, f"Could not connect: {e}")
 
 
+def _list_tables(db_type: str, config: ConnectionConfig) -> list[dict]:
+    if db_type == "postgresql":
+        return _pg_list_tables(config)
+    if db_type == "mysql":
+        return _mysql_list_tables(config)
+    if db_type == "oracle":
+        return _oracle_list_tables(config)
+    if db_type == "mongodb":
+        return _mongo_list_collections(config)
+    raise HTTPException(400, "Unsupported db type")
 
+
+def _table_detail(db_type: str, config: ConnectionConfig, table_name: str) -> dict:
+    if db_type == "postgresql":
+        return _pg_table_detail(config, table_name)
+    if db_type == "mysql":
+        return _mysql_table_detail(config, table_name)
+    if db_type == "oracle":
+        return _oracle_table_detail(config, table_name)
+    if db_type == "mongodb":
+        return _mongo_collection_detail(config, table_name)
+    raise HTTPException(400, "Unsupported db type")
 
 
 # --- PostgreSQL ---

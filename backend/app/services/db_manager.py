@@ -5,6 +5,9 @@ from typing import Any
 from app.models.connection import ConnectionConfig
 from app.services.host_guard import check_connection_allowed
 
+# Seconds to wait for a database to answer, so a wrong host fails fast instead of hanging ~2 min.
+CONNECT_TIMEOUT = 10
+
 
 def detect_available_drivers() -> dict[str, bool]:
     """Check which database drivers are installed on the system."""
@@ -69,18 +72,18 @@ def test_connection(db_type: str, config: ConnectionConfig) -> tuple[bool, str]:
         if db_type == "postgresql":
             import psycopg2
             if "uri" in params:
-                conn = psycopg2.connect(params["uri"])
+                conn = psycopg2.connect(params["uri"], connect_timeout=CONNECT_TIMEOUT)
             else:
-                conn = psycopg2.connect(**params)
+                conn = psycopg2.connect(**params, connect_timeout=CONNECT_TIMEOUT)
             conn.close()
             return True, "Connection successful"
 
         elif db_type == "mysql":
             import pymysql
             if "uri" in params:
-                conn = pymysql.connect(**_parse_mysql_uri(params["uri"]))
+                conn = pymysql.connect(**_parse_mysql_uri(params["uri"]), connect_timeout=CONNECT_TIMEOUT)
             else:
-                conn = pymysql.connect(**params)
+                conn = pymysql.connect(**params, connect_timeout=CONNECT_TIMEOUT)
             conn.close()
             return True, "Connection successful"
 
@@ -115,14 +118,14 @@ def get_connection(db_type: str, config: ConnectionConfig):
     if db_type == "postgresql":
         import psycopg2
         if "uri" in params:
-            return psycopg2.connect(params["uri"])
-        return psycopg2.connect(**params)
+            return psycopg2.connect(params["uri"], connect_timeout=CONNECT_TIMEOUT)
+        return psycopg2.connect(**params, connect_timeout=CONNECT_TIMEOUT)
 
     elif db_type == "mysql":
         import pymysql
         if "uri" in params:
-            return pymysql.connect(**_parse_mysql_uri(params["uri"]))
-        return pymysql.connect(**params)
+            return pymysql.connect(**_parse_mysql_uri(params["uri"]), connect_timeout=CONNECT_TIMEOUT)
+        return pymysql.connect(**params, connect_timeout=CONNECT_TIMEOUT)
 
     elif db_type == "mongodb":
         from pymongo import MongoClient
