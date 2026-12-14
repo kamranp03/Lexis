@@ -11,6 +11,7 @@ from app.models.connection import ConnectionORM, ConnectionConfig
 from app.ai.agent import agent
 from app.ai.tools import get_schema_context
 from app.services.query_executor import execute_query
+from app.services.query_guard import check_dangerous
 from app.services.history_service import add_history
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -86,7 +87,8 @@ async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
         # Auto-execute SELECT/find queries (skip if generate_only)
         if generated and not data.generate_only:
             is_read = _is_read_query(generated, conn.db_type)
-            if is_read:
+            # Never auto-run anything destructive (e.g. "WITH x AS (...) DELETE ...")
+            if is_read and not check_dangerous(conn.db_type, generated):
                 exec_result = await asyncio.to_thread(execute_query, conn.db_type, config, generated)
                 response.executed_result = exec_result.model_dump()
 

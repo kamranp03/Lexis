@@ -8,6 +8,7 @@ from app.database import get_db
 from app.models.connection import ConnectionORM, ConnectionConfig
 from app.models.query import QueryRequest, QueryResult
 from app.services.query_executor import execute_query
+from app.services.query_guard import check_dangerous
 from app.services.history_service import add_history
 
 router = APIRouter(prefix="/api/query", tags=["query"])
@@ -22,6 +23,11 @@ async def run_query(data: QueryRequest, db: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "Connection not found")
 
     config = ConnectionConfig.model_validate_json(conn.config)
+
+    if not data.confirm_dangerous:
+        warning = check_dangerous(conn.db_type, data.query)
+        if warning:
+            return QueryResult(error=warning, requires_confirmation=True, db_type=conn.db_type)
 
     # Execute (in thread to avoid blocking the asyncio event loop)
     query_result = await asyncio.to_thread(execute_query, conn.db_type, config, data.query)

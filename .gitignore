@@ -8,3 +8,10 @@ backend/.env.local
 PROJECT_EXPLANATION.md
 PRD.md
 test.txt
+# Local app data (contains saved connections)
+*.db
+*.db-journal
+backend/data/
+.env
+backend/.env
+.secret_key

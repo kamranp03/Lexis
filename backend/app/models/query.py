@@ -5,6 +5,7 @@ from typing import Optional, Any
 class QueryRequest(BaseModel):
     connection_id: int
     query: str
+    confirm_dangerous: bool = False  # user confirmed a destructive query
 
 
 class QueryResult(BaseModel):
@@ -15,3 +16,5 @@ class QueryResult(BaseModel):
     execution_ms: int = 0
     db_type: str = ""
     error: Optional[str] = None
+    # Set when the query was NOT run because it is destructive; resend with confirm_dangerous=true
+    requires_confirmation: bool = False

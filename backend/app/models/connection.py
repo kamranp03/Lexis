@@ -4,6 +4,7 @@ from typing import Optional
 from datetime import datetime
 
 from app.database import Base
+from app.services.crypto import EncryptedString
 
 
 # SQLAlchemy ORM model
@@ -13,7 +14,7 @@ class ConnectionORM(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String, nullable=False)
     db_type = Column(String, nullable=False)  # postgresql | mongodb | oracle
-    config = Column(String, nullable=False)    # JSON string
+    config = Column(EncryptedString, nullable=False)  # JSON string, encrypted at rest
     created_at = Column(DateTime, default=func.now())
     last_used = Column(DateTime, nullable=True)
 

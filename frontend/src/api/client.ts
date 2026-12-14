@@ -1,6 +1,8 @@
 import axios from 'axios';
 
-const api = axios.create({ baseURL: '/api' });
+// Dev: empty → Vite proxies /api to localhost:8000.
+// Prod: set VITE_API_URL to the backend origin, e.g. https://lexis-api.onrender.com
+const api = axios.create({ baseURL: `${import.meta.env.VITE_API_URL ?? ''}/api` });
 
 // --- Types ---
 export interface ConnectionConfig {
@@ -35,6 +37,7 @@ export interface QueryResult {
   execution_ms: number;
   db_type: string;
   error?: string;
+  requires_confirmation?: boolean;
 }
 
 export interface HistoryEntry {
@@ -78,8 +81,8 @@ export const updateConnection = (id: number, data: Partial<ConnectionCreate>) =>
 export const deleteConnection = (id: number) => api.delete(`/connections/${id}`);
 export const testConnection = (id: number) => api.post<{ success: boolean; message: string }>(`/connections/${id}/test`).then(r => r.data);
 
-export const executeQuery = (connection_id: number, query: string) =>
-  api.post<QueryResult>('/query/execute', { connection_id, query }).then(r => r.data);
+export const executeQuery = (connection_id: number, query: string, confirm_dangerous = false) =>
+  api.post<QueryResult>('/query/execute', { connection_id, query, confirm_dangerous }).then(r => r.data);
 
 export const getTables = (connId: number) => api.get<TableInfo[]>(`/schema/${connId}/tables`).then(r => r.data);
 export const getTableDetail = (connId: number, name: string) => api.get<TableDetail>(`/schema/${connId}/tables/${name}`).then(r => r.data);

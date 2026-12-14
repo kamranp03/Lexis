@@ -23,7 +23,11 @@ export function ConsoleView() {
     if (!activeConnection || !q) return;
     setIsExecuting(true); setQueryResult(null);
     try {
-      setQueryResult(await executeQuery(activeConnection.id, q));
+      let result = await executeQuery(activeConnection.id, q);
+      if (result.requires_confirmation && window.confirm(`${result.error}\n\nRun it anyway?`)) {
+        result = await executeQuery(activeConnection.id, q, true);
+      }
+      setQueryResult(result);
       refreshHistory();
     } catch (err) {
       setQueryResult({ error: err instanceof Error ? err.message : 'Unknown error', row_count: 0, execution_ms: 0, db_type: '' });
