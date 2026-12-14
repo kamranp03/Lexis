@@ -50,6 +50,14 @@ Tables are created automatically on first start.
 6. Log out → log in again → your connection is still there.
 7. Open a private window, create a second account → it sees no connections from the first.
 
+## Gotchas we hit on the first deploy
+- Paste env values **without quotes**. Render keeps them literally, and a quoted `DATABASE_URL` fails at startup.
+- Use Neon's **unpooled** URL (host without `-pooler`).
+- In Vercel, add `VITE_API_URL` as type **Config**, not Secret. It is built into the public page. Changing it needs a **Redeploy**.
+- Copy the Render URL from the service page, don't retype it (`l` vs `1`).
+- Vercel won't save a new production branch until that branch has a deployment: push to it first.
+- If the page says "Can't reach the Lexis server", check `<render-url>/api/status` first, then `CORS_ORIGINS`.
+
 ## Tests
 ```bash
 cd backend

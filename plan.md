@@ -52,19 +52,19 @@ One switch that decides which AI model answers. Works on the current local setup
 
 ---
 
-## Phase 2 — Web version (cloud databases) 🟡 code done, deploy pending
+## Phase 2 — Web version (cloud databases) ✅ live
 
 | # | Task | Where |
 |---|---|---|
 | 2.1 ✅ | Auth: email + password (bcrypt), JWT (7 days). `/auth/register`, `/auth/login`, `/auth/me`. Desktop mode has no login: a built-in local user owns everything | `routers/auth.py`, `services/auth.py` |
 | 2.2 ✅ | `user_id` on connections, history, AI settings; every query filters by it (one `get_owned_connection` helper; others' ids give 404). Existing desktop data migrated to the local user on startup | `models/`, `services/ownership.py`, `database.py` |
-| 2.3 🟡 | Postgres via `DATABASE_URL` (Neon URL pasted as-is, converted for asyncpg). **Not yet run against Postgres**: asyncpg's DLL is blocked by this PC's security policy → verify on first Render deploy (DEPLOY.md smoke test) | `config.py`, `database.py` |
+| 2.3 ✅ | Postgres via `DATABASE_URL` (Neon **unpooled** URL, no quotes; converted for asyncpg). Verified on Render + Neon | `config.py`, `database.py` |
 | 2.4 ✅ | Web mode blocks private/loopback/link-local/metadata hosts (incl. inside URIs, multi-host and `mongodb+srv` SRV targets), checked on save **and** before every connect | `services/host_guard.py` |
 | 2.5 ✅ | Lexis Cloud AI limit: 50/user/day (UTC), atomic counter, clear message pointing to own key / Local AI. Usage shown in AI Settings | `services/usage.py` |
 | 2.6 ✅ | Per-IP limits (slowapi): register 5/min, login 10/min, AI 30/min, AI test 10/min | `services/rate_limit.py` |
 | 2.7 ✅ | Frontend: login/register screen (web only), token on every request, 401 → login, log-out button, web note on connection form | `components/auth/`, `api/client.ts` |
 | 2.7b ✅ | API never returns saved passwords (URI shows `****`); edits keep the saved password when left empty | `routers/connections.py`, `ConnectionModal.tsx` |
-| 2.8 🟡 | Deploy config ready: `render.yaml` (proxy headers, health check, env vars), `frontend/vercel.json`, step-by-step `DEPLOY.md`. **Waiting on you**: create Neon DB, set Render/Vercel env vars, deploy, run smoke test | infra |
+| 2.8 ✅ | Deployed: backend on Render, frontend on Vercel (production branch `product-v1`), DB on Neon. Smoke test passed. Config: `render.yaml`, `frontend/vercel.json`, `DEPLOY.md` | infra |
 
 **Done when:** a new person can register on the live URL, connect a cloud database, run queries and use Cloud AI (with the limit) or their own key — and cannot see anyone else's data.
 
