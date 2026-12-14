@@ -1,32 +1,49 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Search, Plus, Workflow, SquareTerminal, MoreHorizontal, Pencil, Activity, Trash2,
-  RefreshCw, Loader2, CheckCircle2, XCircle, CircleDashed,
+  Search, Plus, Workflow, SquareTerminal, MoreHorizontal, Pencil, Activity, Trash2, RefreshCw, Loader2,
+  Database, CircleCheck, History, Clock3, ChevronRight, Bot, PlugZap, MessageSquareText, Check,
 } from 'lucide-react';
 import { useAppStore } from '../stores/appStore';
-import { deleteConnection, getConnections, getDrivers, testConnection, type Connection, type Drivers } from '../api/client';
+import {
+  deleteConnection, getConnections, getHistory, testConnection, type Connection, type HistoryEntry,
+} from '../api/client';
 import { ENGINES, engine, hostLabel, timeAgo, type EngineId } from '../lib/engines';
-import { EngineTile } from '../components/brand/EngineTile';
+import { ConnectionTile } from '../components/brand/ProviderLogo';
+import { CLOUD_PROVIDERS, guessProvider } from '../components/connections/cloudProviders';
 
 type Health = 'idle' | 'checking' | 'ok' | 'fail';
+type HealthInfo = { state: Health; message?: string };
 // Survives view switches so we don't re-ping every database each time.
-const healthCache = new Map<number, { state: Health; message?: string }>();
-const snapshot = () => Object.fromEntries(healthCache) as Record<number, { state: Health; message?: string }>;
+const healthCache = new Map<number, HealthInfo>();
+const snapshot = () => Object.fromEntries(healthCache) as Record<number, HealthInfo>;
+
+const SETUP_DISMISSED_KEY = 'lexis-setup-dismissed';
+const ACTIVITY_DAYS = 14;
+
+/** "Supabase · PostgreSQL" for recognised cloud hosts, else just the engine. */
+function sourceLabel(c: Connection) {
+  const target = c.config.uri || (c.config.host ? `db://${c.config.host}` : '');
+  const provider = target ? guessProvider(target) : 'other';
+  const eng = engine(c.db_type).label;
+  return provider === 'other' ? eng : `${CLOUD_PROVIDERS.find((p) => p.id === provider)!.label} · ${eng}`;
+}
 
 export function DatabasesView() {
-  const { connections, setConnections, activeConnection, setActiveConnection, setView, setShowConnectionModal, setEditingConnection, setQueryText } = useAppStore();
+  const {
+    connections, setConnections, activeConnection, setActiveConnection, setView,
+    setShowConnectionModal, setEditingConnection, setQueryText, appMode,
+  } = useAppStore();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<'all' | EngineId>('all');
   const [health, setHealth] = useState(snapshot);
-  const [drivers, setDrivers] = useState<Drivers | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[] | null>(null);
+  const [setupDismissed, setSetupDismissed] = useState(() => localStorage.getItem(SETUP_DISMISSED_KEY) === '1');
+  const tableRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { getDrivers().then(setDrivers).catch(() => {}); }, []);
+  useEffect(() => { getHistory({ limit: 500 }).then(setHistory).catch(() => setHistory([])); }, []);
 
   const check = async (ids: number[]) => {
-    const mark = (id: number, v: { state: Health; message?: string }) => {
-      healthCache.set(id, v);
-      setHealth(snapshot());
-    };
+    const mark = (id: number, v: HealthInfo) => { healthCache.set(id, v); setHealth(snapshot()); };
     ids.forEach((id) => mark(id, { state: 'checking' }));
     const queue = [...ids];
     const worker = async () => {
@@ -49,20 +66,22 @@ export function DatabasesView() {
     if (pending.length) check(pending);
   }, [connections]);
 
+  const engineIds = useMemo(
+    () => (Object.keys(ENGINES) as EngineId[]).filter((id) => connections.some((c) => c.db_type === id)),
+    [connections],
+  );
   const list = useMemo(() => connections.filter((c) =>
     (filter === 'all' || c.db_type === filter) &&
     (c.name.toLowerCase().includes(q.toLowerCase()) || (c.config.database || '').toLowerCase().includes(q.toLowerCase())),
   ), [connections, q, filter]);
 
-  const counts = useMemo(() => {
-    const m: Record<string, number> = {};
-    connections.forEach((c) => { m[c.db_type] = (m[c.db_type] || 0) + 1; });
-    return m;
-  }, [connections]);
-
   const online = connections.filter((c) => health[c.id]?.state === 'ok').length;
-  const checked = connections.filter((c) => ['ok', 'fail'].includes(health[c.id]?.state)).length;
+  const failing = connections.filter((c) => health[c.id]?.state === 'fail').length;
+  const checking = connections.some((c) => health[c.id]?.state === 'checking');
   const lastUsed = connections.map((c) => c.last_used).filter(Boolean).sort().pop();
+
+  const activity = useMemo(() => dailyCounts(history ?? [], ACTIVITY_DAYS), [history]);
+  const queriesInRange = activity.reduce((n, d) => n + d.count, 0);
 
   const open = (c: Connection, v: 'schema' | 'console') => {
     if (activeConnection?.id !== c.id) { setActiveConnection(c); setQueryText(''); }
@@ -76,100 +95,130 @@ export function DatabasesView() {
     if (activeConnection?.id === c.id) setActiveConnection(null);
   };
 
+  const dismissSetup = () => { localStorage.setItem(SETUP_DISMISSED_KEY, '1'); setSetupDismissed(true); };
+  const addDatabase = () => setShowConnectionModal(true);
+  const needConnection = (v: 'schema' | 'console') => () => {
+    if (!activeConnection && connections[0]) setActiveConnection(connections[0]);
+    if (connections.length) setView(v); else addDatabase();
+  };
+
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1180px] px-8 py-8">
-        <div className="mb-6 flex items-end justify-between gap-6">
+      <div className="mx-auto max-w-[1180px] px-8 py-7">
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="font-display text-[26px] font-medium tracking-[-0.02em] text-ink">Databases</h1>
-            <p className="mt-1 text-[13px] text-ink-muted">Every connection in this workspace, across engines. Open one to explore its schema or run queries.</p>
+            <h1 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-ink">Databases</h1>
+            <p className="mt-1 text-[13px] text-ink-muted">
+              {appMode === 'web'
+                ? 'Your cloud databases in one place. Check their status, explore schemas and query them.'
+                : 'Every database on this computer and beyond. Check their status, explore schemas and query them.'}
+            </p>
           </div>
-          <button className="btn btn-outline" onClick={() => check(connections.map((c) => c.id))} disabled={!connections.length}>
-            <RefreshCw size={13} /> Check all
-          </button>
-        </div>
-
-        {/* Stats */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Connections" value={connections.length} hint={`${Object.keys(counts).length} engine${Object.keys(counts).length === 1 ? '' : 's'}`} />
-          <Stat label="Reachable" value={checked ? `${online} / ${connections.length}` : '—'} hint={checked ? (online === connections.length ? 'All responding' : `${checked - online} not responding`) : 'Not checked yet'} tone={checked && online < checked ? 'neg' : 'pos'} />
-          <Stat label="Drivers available" value={drivers ? `${Object.values(drivers).filter(Boolean).length} / 4` : '—'} hint="On the Lexis server" />
-          <Stat label="Last activity" value={timeAgo(lastUsed)} hint={lastUsed ? new Date(lastUsed).toLocaleString() : 'No queries yet'} />
-        </div>
-
-        {/* Engine mix + drivers */}
-        <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
-          <div className="card p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-[13px] font-medium text-ink">Engine mix</h2>
-              <span className="text-[11.5px] text-ink-faint">{connections.length} total</span>
-            </div>
-            <div className="flex h-2.5 overflow-hidden rounded-full bg-muted">
-              {(Object.keys(ENGINES) as EngineId[]).map((id) => counts[id] ? (
-                <div key={id} style={{ width: `${(counts[id] / connections.length) * 100}%`, background: ENGINES[id].color }} className="border-r-2 border-surface last:border-r-0" />
-              ) : null)}
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {(Object.keys(ENGINES) as EngineId[]).map((id) => (
-                <button key={id} onClick={() => setFilter(filter === id ? 'all' : id)} className={`flex items-center gap-2.5 rounded-[8px] border px-2.5 py-2 text-left transition-colors ${filter === id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-subtle'}`}>
-                  <EngineTile id={id} size={26} />
-                  <span>
-                    <span className="block text-[12px] text-ink-2">{ENGINES[id].label}</span>
-                    <span className="block text-[11px] text-ink-faint tnum">{counts[id] || 0} connected</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="card p-5">
-            <h2 className="mb-3 text-[13px] font-medium text-ink">Drivers</h2>
-            <ul className="space-y-2">
-              {(Object.keys(ENGINES) as EngineId[]).map((id) => {
-                const ok = drivers?.[id];
-                return (
-                  <li key={id} className="flex items-center gap-2.5 text-[12.5px]">
-                    <span className="w-24 text-ink-2">{ENGINES[id].label}</span>
-                    <span className="h-px flex-1 border-t border-dashed border-line-strong" />
-                    {drivers == null ? <span className="text-ink-faint">…</span>
-                      : ok ? <span className="flex items-center gap-1 text-pos"><CheckCircle2 size={13} /> Installed</span>
-                      : <span className="flex items-center gap-1 text-ink-faint"><CircleDashed size={13} /> Missing</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
-
-        {/* List */}
-        <div className="card mt-6 overflow-hidden">
-          <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
-            <label className="flex h-8 w-64 items-center gap-2 rounded-[8px] border border-line bg-subtle px-2.5 text-ink-faint focus-within:border-accent">
-              <Search size={13} />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or database" className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink-faint" />
-            </label>
-            <div className="seg">
-              <button data-active={filter === 'all'} onClick={() => setFilter('all')}>All</button>
-              {(Object.keys(ENGINES) as EngineId[]).map((id) => (
-                <button key={id} data-active={filter === id} onClick={() => setFilter(id)}>{ENGINES[id].label}</button>
-              ))}
-            </div>
-            <button className="btn btn-dark ml-auto" onClick={() => setShowConnectionModal(true)}>
-              <Plus size={14} /> New connection
+          <div className="flex items-center gap-2">
+            <button className="btn btn-outline" onClick={() => check(connections.map((c) => c.id))} disabled={!connections.length || checking}>
+              {checking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Check status
             </button>
+          </div>
+        </div>
+
+        {/* Getting started */}
+        {!setupDismissed && (
+          <section className="card mt-6 p-4">
+            <div className="mb-3 flex items-center justify-between px-1">
+              <h2 className="text-[13px] font-semibold text-ink">Get started with Lexis</h2>
+              <button className="text-[12px] font-medium text-accent hover:underline" onClick={dismissSetup}>Dismiss</button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <SetupCard icon={<PlugZap size={15} />} tint="blue" done={connections.length > 0} title="Connect a database"
+                text={appMode === 'web' ? 'Paste a connection string from Supabase, Neon, Atlas or any cloud host.' : 'Add a local or cloud database with host details or a URI.'}
+                onClick={addDatabase} />
+              <SetupCard icon={<Bot size={15} />} tint="violet" title="Choose your AI"
+                text="Use Lexis Cloud AI, your own API key, or a private model on your computer."
+                onClick={() => setView('ai')} />
+              <SetupCard icon={<Workflow size={15} />} tint="green" title="Explore the schema"
+                text="See tables, columns and relationships as a diagram."
+                onClick={needConnection('schema')} />
+              <SetupCard icon={<MessageSquareText size={15} />} tint="amber" done={(history?.length ?? 0) > 0} title="Ask in plain English"
+                text="Describe what you need; Lexis writes and runs the query."
+                onClick={needConnection('console')} />
+            </div>
+          </section>
+        )}
+
+        {/* Metrics */}
+        <section className="card mt-4 grid grid-cols-2 divide-line lg:grid-cols-4 lg:divide-x">
+          <Metric icon={<Database size={15} />} tint="blue" label="Connections" value={connections.length}
+            sub={engineIds.length ? engineIds.map((id) => ENGINES[id].label).join(', ') : 'None yet'} />
+          <Metric icon={<CircleCheck size={15} />} tint="green" label="Online"
+            value={connections.length ? <>{online}<span className="text-ink-faint"> / {connections.length}</span></> : '—'}
+            sub={checking ? 'Checking…' : failing ? `${failing} not responding` : connections.length ? 'All responding' : 'Nothing to check'}
+            subTone={failing && !checking ? 'neg' : undefined} />
+          <Metric icon={<History size={15} />} tint="violet" label="Queries" value={history ? queriesInRange : '—'} sub={`Last ${ACTIVITY_DAYS} days`} />
+          <Metric icon={<Clock3 size={15} />} tint="amber" label="Last activity" value={timeAgo(lastUsed)}
+            sub={lastUsed ? new Date(lastUsed).toLocaleString() : 'No queries yet'} />
+        </section>
+
+        {/* Activity + status */}
+        <div className="mt-4 grid gap-4 lg:grid-cols-[1.55fr_1fr]">
+          <section className="card p-5">
+            <PanelTitle title="Query activity" hint={`Queries per day · last ${ACTIVITY_DAYS} days`} />
+            <ActivityChart days={activity} loading={history === null} />
+          </section>
+
+          <section className="card flex flex-col p-5">
+            <PanelTitle title="Status" action={connections.length > 5 ? { label: 'View all', onClick: () => tableRef.current?.scrollIntoView({ behavior: 'smooth' }) } : undefined} />
+            {connections.length === 0 ? (
+              <p className="py-6 text-center text-[12.5px] text-ink-faint">Add a database to see its status here.</p>
+            ) : (
+              <ul className="-mx-2 flex-1">
+                {connections.slice(0, 5).map((c) => (
+                  <li key={c.id}>
+                    <button onClick={() => open(c, 'schema')} className="flex w-full items-center gap-3 rounded-[8px] px-2 py-2 text-left hover:bg-subtle">
+                      <ConnectionTile c={c} size={26} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-medium text-ink">{c.name}</span>
+                        <span className="block truncate text-[11.5px] text-ink-faint">{sourceLabel(c)}</span>
+                      </span>
+                      <StatusDot h={health[c.id]} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        {/* All connections */}
+        <section ref={tableRef} className="card mt-4 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
+            <h2 className="mr-1 text-[13px] font-semibold text-ink">All databases</h2>
+            <label className="flex h-8 w-60 items-center gap-2 rounded-[8px] border border-line bg-subtle px-2.5 text-ink-faint focus-within:border-accent">
+              <Search size={13} />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink-faint" />
+            </label>
+            {engineIds.length > 1 && (
+              <div className="seg">
+                <button data-active={filter === 'all'} onClick={() => setFilter('all')}>All</button>
+                {engineIds.map((id) => (
+                  <button key={id} data-active={filter === id} onClick={() => setFilter(id)}>{ENGINES[id].label}</button>
+                ))}
+              </div>
+            )}
           </div>
 
           {connections.length === 0 ? (
-            <EmptyState onAdd={() => setShowConnectionModal(true)} />
+            <EmptyState isWeb={appMode === 'web'} onAdd={addDatabase} />
           ) : (
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="text-[11.5px] text-ink-faint">
-                  <th className="px-4 py-2.5 font-medium">Name</th>
-                  <th className="px-4 py-2.5 font-medium">Engine</th>
-                  <th className="px-4 py-2.5 font-medium">Host</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
-                  <th className="px-4 py-2.5 font-medium">Last used</th>
-                  <th className="px-4 py-2.5" />
+                <tr className="bg-subtle text-[11.5px] text-ink-faint">
+                  <th className="px-4 py-2 font-medium">Name</th>
+                  <th className="px-4 py-2 font-medium">Source</th>
+                  <th className="px-4 py-2 font-medium">Host</th>
+                  <th className="px-4 py-2 font-medium">Status</th>
+                  <th className="px-4 py-2 font-medium">Last used</th>
+                  <th className="px-4 py-2" />
                 </tr>
               </thead>
               <tbody>
@@ -186,44 +235,165 @@ export function DatabasesView() {
                   />
                 ))}
                 {list.length === 0 && (
-                  <tr><td colSpan={6} className="px-4 py-10 text-center text-[12.5px] text-ink-faint">No databases match this filter.</td></tr>
+                  <tr><td colSpan={6} className="px-4 py-10 text-center text-[12.5px] text-ink-faint">No databases match this search.</td></tr>
                 )}
               </tbody>
             </table>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );
 }
 
-function Stat({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint: string; tone?: 'pos' | 'neg' }) {
+// ---------------------------------------------------------------------------
+type Tint = 'blue' | 'green' | 'violet' | 'amber';
+const TINTS: Record<Tint, string> = {
+  blue: 'bg-[#eff6ff] text-[#2563eb] dark:bg-[#2563eb]/15 dark:text-[#60a5fa]',
+  green: 'bg-[#ecfdf3] text-[#16a34a] dark:bg-[#16a34a]/15 dark:text-[#4ade80]',
+  violet: 'bg-[#f5f3ff] text-[#7c3aed] dark:bg-[#7c3aed]/15 dark:text-[#a78bfa]',
+  amber: 'bg-[#fffbeb] text-[#d97706] dark:bg-[#d97706]/15 dark:text-[#fbbf24]',
+};
+
+function IconChip({ tint, children }: { tint: Tint; children: ReactNode }) {
+  return <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] ${TINTS[tint]}`}>{children}</span>;
+}
+
+function SetupCard({ icon, tint, title, text, done, onClick }: {
+  icon: ReactNode; tint: Tint; title: string; text: string; done?: boolean; onClick: () => void;
+}) {
   return (
-    <div className="card px-4 py-3.5">
-      <div className="text-[12px] text-ink-muted">{label}</div>
-      <div className="mt-1.5 font-display text-[22px] font-medium tracking-[-0.02em] text-ink tnum">{value}</div>
-      <div className={`mt-0.5 truncate text-[11.5px] ${tone === 'neg' ? 'text-neg' : 'text-ink-faint'}`}>{hint}</div>
+    <button onClick={onClick} className="group flex flex-col rounded-[10px] border border-line bg-surface p-3.5 text-left transition-colors hover:border-line-strong hover:bg-subtle">
+      <div className="flex items-center justify-between">
+        <IconChip tint={tint}>{icon}</IconChip>
+        {done
+          ? <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-pos"><Check size={12} /> Done</span>
+          : <ChevronRight size={15} className="text-ink-faint transition-transform group-hover:translate-x-0.5" />}
+      </div>
+      <div className="mt-3 text-[13px] font-semibold text-ink">{title}</div>
+      <div className="mt-0.5 text-[12px] leading-relaxed text-ink-muted">{text}</div>
+    </button>
+  );
+}
+
+function Metric({ icon, tint, label, value, sub, subTone }: {
+  icon: ReactNode; tint: Tint; label: string; value: ReactNode; sub: string; subTone?: 'neg';
+}) {
+  return (
+    <div className="flex items-center gap-3 px-5 py-4">
+      <IconChip tint={tint}>{icon}</IconChip>
+      <div className="min-w-0">
+        <div className="text-[12px] text-ink-muted">{label}</div>
+        <div className="font-display text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ink tnum">{value}</div>
+        <div className={`truncate text-[11.5px] ${subTone === 'neg' ? 'text-neg' : 'text-ink-faint'}`}>{sub}</div>
+      </div>
     </div>
   );
 }
 
-function StatusPill({ h }: { h?: { state: Health; message?: string } }) {
-  const state = h?.state ?? 'idle';
-  const map = {
-    idle: { cls: 'text-ink-faint bg-muted', icon: <CircleDashed size={11} />, text: 'Unknown' },
-    checking: { cls: 'text-ink-muted bg-muted', icon: <Loader2 size={11} className="animate-spin" />, text: 'Checking' },
-    ok: { cls: 'text-pos bg-pos-bg', icon: <CheckCircle2 size={11} />, text: 'Online' },
-    fail: { cls: 'text-neg bg-neg-bg', icon: <XCircle size={11} />, text: 'Unreachable' },
-  }[state];
+function PanelTitle({ title, hint, action }: { title: string; hint?: string; action?: { label: string; onClick: () => void } }) {
   return (
-    <span title={h?.message} className={`inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ${map.cls}`}>
-      {map.icon}{map.text}
+    <div className="mb-4 flex items-baseline justify-between gap-3">
+      <div>
+        <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
+        {hint && <p className="mt-0.5 text-[11.5px] text-ink-faint">{hint}</p>}
+      </div>
+      {action && <button className="text-[12px] font-medium text-accent hover:underline" onClick={action.onClick}>{action.label}</button>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+type Day = { date: Date; count: number; failed: number };
+
+function dailyCounts(entries: HistoryEntry[], days: number): Day[] {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (days - 1));
+  const out: Day[] = Array.from({ length: days }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    return { date: d, count: 0, failed: 0 };
+  });
+  for (const e of entries) {
+    const t = new Date(e.created_at.endsWith('Z') || e.created_at.includes('+') ? e.created_at : `${e.created_at}Z`);
+    const i = Math.floor((t.getTime() - start.getTime()) / 86_400_000);
+    if (i >= 0 && i < days) {
+      out[i].count += 1;
+      if (e.status !== 'success') out[i].failed += 1;
+    }
+  }
+  return out;
+}
+
+function ActivityChart({ days, loading }: { days: Day[]; loading: boolean }) {
+  const max = Math.max(4, ...days.map((d) => d.count));
+  const top = Math.ceil(max / 4) * 4; // round axis to a multiple of 4 → whole-number gridlines
+  const total = days.reduce((n, d) => n + d.count, 0);
+
+  return (
+    <div>
+      <div className="relative h-[168px] pl-7">
+        {/* Gridlines + y labels */}
+        {[1, 0.75, 0.5, 0.25, 0].map((f) => (
+          <div key={f} className="absolute left-7 right-0 border-t border-dashed border-line" style={{ bottom: `${f * 100}%` }}>
+            <span className="absolute -left-7 -translate-y-1/2 text-[10.5px] text-ink-faint tnum">{Math.round(top * f)}</span>
+          </div>
+        ))}
+        {/* Bars */}
+        <div className="absolute inset-0 left-7 flex items-end gap-[6px]">
+          {days.map((d) => (
+            <div key={d.date.toISOString()} className="group relative flex h-full flex-1 items-end">
+              <div className="w-full overflow-hidden rounded-t-[4px] bg-[#bfdbfe] transition-colors group-hover:bg-[#93c5fd] dark:bg-[#2563eb]/45 dark:group-hover:bg-[#2563eb]/70" style={{ height: `${(d.count / top) * 100}%` }}>
+                {d.failed > 0 && <div className="w-full bg-[#fca5a5] dark:bg-[#f87171]/60" style={{ height: `${(d.failed / d.count) * 100}%` }} />}
+              </div>
+              <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-[6px] bg-ink px-2 py-1 text-[11px] text-surface group-hover:block">
+                {d.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}: {d.count} {d.count === 1 ? 'query' : 'queries'}{d.failed ? `, ${d.failed} failed` : ''}
+              </div>
+            </div>
+          ))}
+        </div>
+        {!loading && total === 0 && (
+          <div className="absolute inset-0 left-7 flex items-center justify-center">
+            <span className="rounded-full bg-surface px-3 py-1 text-[12px] text-ink-faint">No queries yet: open a database and run one</span>
+          </div>
+        )}
+      </div>
+      {/* X labels: every other day */}
+      <div className="mt-2 flex gap-[6px] pl-7">
+        {days.map((d, i) => (
+          <span key={i} className="flex-1 text-center text-[10.5px] text-ink-faint">
+            {i % 2 === days.length % 2 ? '' : d.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+          </span>
+        ))}
+      </div>
+      <div className="mt-3 flex items-center gap-4 text-[11.5px] text-ink-muted">
+        <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-[#93c5fd]" /> Queries</span>
+        <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-[#fca5a5]" /> Failed</span>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+const STATUS: Record<Health, { dot: string; text: string; label: string }> = {
+  idle: { dot: 'bg-ink-faint', text: 'text-ink-faint', label: 'Unknown' },
+  checking: { dot: 'bg-ink-faint animate-pulse', text: 'text-ink-muted', label: 'Checking' },
+  ok: { dot: 'bg-pos', text: 'text-pos', label: 'Online' },
+  fail: { dot: 'bg-neg', text: 'text-neg', label: 'Unreachable' },
+};
+
+function StatusDot({ h }: { h?: HealthInfo }) {
+  const s = STATUS[h?.state ?? 'idle'];
+  return (
+    <span title={h?.message} className={`inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium ${s.text}`}>
+      <span className={`h-[7px] w-[7px] rounded-full ${s.dot}`} />{s.label}
     </span>
   );
 }
 
 function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
-  c: Connection; active: boolean; health?: { state: Health; message?: string };
+  c: Connection; active: boolean; health?: HealthInfo;
   onOpen: (v: 'schema' | 'console') => void; onEdit: () => void; onTest: () => void; onDelete: () => void;
 }) {
   // Menu position on screen (fixed), so the table card can't clip it; null = closed.
@@ -243,11 +413,14 @@ function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
     if (!menu) return;
     const close = () => { setMenu(null); setConfirm(false); };
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true); // a fixed menu would float away from its row
     return () => {
       document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', close);
       window.removeEventListener('scroll', close, true);
     };
@@ -257,21 +430,21 @@ function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
     <tr onClick={() => onOpen('schema')} className="group cursor-pointer border-t border-line text-[12.5px] hover:bg-subtle">
       <td className="px-4 py-3">
         <div className="flex items-center gap-3">
-          <EngineTile id={c.db_type} size={30} />
+          <ConnectionTile c={c} size={30} />
           <div className="min-w-0">
             <div className="flex items-center gap-2 font-medium text-ink">
               <span className="truncate">{c.name}</span>
               {active && <span className="rounded-[4px] bg-accent-soft px-1.5 py-px text-[10.5px] font-medium text-accent">Active</span>}
             </div>
-            <div className="truncate text-[11.5px] text-ink-faint">{c.config.database || (c.config.uri ? 'via connection URI' : 'default database')}</div>
+            <div className="truncate text-[11.5px] text-ink-faint">{c.config.database || (c.config.uri ? 'via connection string' : 'default database')}</div>
           </div>
         </div>
       </td>
-      <td className="px-4 py-3 text-ink-muted">{engine(c.db_type).label}<span className="ml-1.5 text-ink-faint">· {engine(c.db_type).kind}</span></td>
-      <td className="px-4 py-3 font-mono text-[11.5px] text-ink-muted">{hostLabel(c.config)}</td>
-      <td className="px-4 py-3"><StatusPill h={health} /></td>
+      <td className="px-4 py-3 text-ink-muted">{sourceLabel(c)}</td>
+      <td className="max-w-[220px] truncate px-4 py-3 font-mono text-[11.5px] text-ink-muted">{hostLabel(c.config)}</td>
+      <td className="px-4 py-3"><StatusDot h={health} /></td>
       <td className="px-4 py-3 text-ink-muted tnum">{timeAgo(c.last_used)}</td>
-      <td ref={ref} className="relative px-4 py-3" onClick={(e) => e.stopPropagation()}>
+      <td ref={ref} className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-end gap-1">
           <button className="btn btn-ghost btn-sm" onClick={() => onOpen('schema')}><Workflow size={13} /> Schema</button>
           <button className="btn btn-ghost btn-sm" onClick={() => onOpen('console')}><SquareTerminal size={13} /> Query</button>
@@ -280,7 +453,7 @@ function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
         {menu && (
           <div className="fixed z-50 w-48 rounded-[10px] border border-line bg-surface p-1 shadow-e3" style={menu}>
             <MenuItem icon={<Pencil size={13} />} onClick={() => { setMenu(null); onEdit(); }}>Edit connection</MenuItem>
-            <MenuItem icon={<Activity size={13} />} onClick={() => { setMenu(null); onTest(); }}>Test connection</MenuItem>
+            <MenuItem icon={<Activity size={13} />} onClick={() => { setMenu(null); onTest(); }}>Check status</MenuItem>
             <div className="my-1 h-px bg-line" />
             <MenuItem danger icon={<Trash2 size={13} />} onClick={() => { if (confirm) { setMenu(null); onDelete(); } else setConfirm(true); }}>
               {confirm ? 'Click again to delete' : 'Delete'}
@@ -292,7 +465,7 @@ function Row({ c, active, health, onOpen, onEdit, onTest, onDelete }: {
   );
 }
 
-function MenuItem({ icon, children, onClick, danger }: { icon: React.ReactNode; children: React.ReactNode; onClick: () => void; danger?: boolean }) {
+function MenuItem({ icon, children, onClick, danger }: { icon: ReactNode; children: ReactNode; onClick: () => void; danger?: boolean }) {
   return (
     <button onClick={onClick} className={`flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-[12.5px] ${danger ? 'text-neg hover:bg-neg-bg' : 'text-ink-2 hover:bg-hover'}`}>
       <span className={danger ? '' : 'text-ink-muted'}>{icon}</span>{children}
@@ -300,15 +473,17 @@ function MenuItem({ icon, children, onClick, danger }: { icon: React.ReactNode; 
   );
 }
 
-function EmptyState({ onAdd }: { onAdd: () => void }) {
+function EmptyState({ isWeb, onAdd }: { isWeb: boolean; onAdd: () => void }) {
   return (
-    <div className="flex flex-col items-center px-6 py-16 text-center">
-      <div className="mb-5 flex -space-x-1.5">
-        {(Object.keys(ENGINES) as EngineId[]).map((id) => <span key={id} className="rounded-[9px] bg-surface p-0.5"><EngineTile id={id} size={36} /></span>)}
-      </div>
-      <h3 className="font-display text-[17px] font-medium text-ink">Connect your first database</h3>
-      <p className="mt-1.5 max-w-sm text-[12.5px] leading-relaxed text-ink-muted">PostgreSQL, MySQL, MongoDB and Oracle all live side by side. Use host details or paste a connection URI.</p>
-      <button className="btn btn-primary btn-lg mt-5" onClick={onAdd}><Plus size={15} /> Add database</button>
+    <div className="flex flex-col items-center px-6 py-14 text-center">
+      <span className="inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-line bg-subtle text-ink-muted"><Database size={18} /></span>
+      <h3 className="mt-4 text-[15px] font-semibold text-ink">No databases yet</h3>
+      <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-ink-muted">
+        {isWeb
+          ? 'Paste a connection string from Supabase, Neon, MongoDB Atlas, PlanetScale or any cloud host.'
+          : 'Connect PostgreSQL, MySQL, MongoDB or Oracle: on this computer, your network or the cloud.'}
+      </p>
+      <button className="btn btn-dark mt-5" onClick={onAdd}><Plus size={14} /> Add database</button>
     </div>
   );
 }

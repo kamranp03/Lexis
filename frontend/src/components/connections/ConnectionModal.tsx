@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { X, Loader2, Lock, Database } from 'lucide-react';
+import { X, Loader2, Lock } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { createConnection, updateConnection, getConnections, getDrivers, errorMessage, type Drivers, type ConnectionConfig } from '../../api/client';
 import { ENGINES, type EngineId } from '../../lib/engines';
 import { EngineTile } from '../../components/brand/EngineTile';
+import { ProviderTile } from '../../components/brand/ProviderLogo';
 import { CLOUD_PROVIDERS, detectEngine, guessProvider, checkConnectionString, defaultName, type CloudProviderId } from './cloudProviders';
 
 type Tab = 'form' | 'uri';
@@ -145,7 +146,7 @@ export function ConnectionModal() {
                         onClick={() => { setProvider(p.id); setError(''); }}
                         className={`flex flex-col items-center gap-1.5 rounded-[10px] border px-2 py-3 text-[12px] transition-colors ${provider === p.id ? 'border-accent bg-accent-soft text-ink' : 'border-line text-ink-muted hover:border-line-strong hover:bg-subtle'}`}
                       >
-                        {p.engine ? <EngineTile id={p.engine} size={26} /> : <span className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[7px] border border-line"><Database size={14} /></span>}
+                        <ProviderTile id={p.id} size={30} />
                         {p.label}
                       </button>
                     ))}
