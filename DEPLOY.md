@@ -5,7 +5,7 @@ The web version only connects to databases on the internet; local databases need
 
 ## 1. Database (Neon)
 1. Create a project at neon.tech.
-2. Copy the connection string (`postgresql://...?sslmode=require`). Lexis converts it for the async driver itself.
+2. Copy the **unpooled** connection string (`DATABASE_URL_UNPOOLED` if you used `neon init`; in the console, turn *Connection pooling* off). The pooled one goes through PgBouncer, which breaks asyncpg's prepared statements. Lexis converts `?sslmode=require` for the async driver itself.
 
 ## 2. Secrets
 Generate once and store them somewhere safe (password manager):
@@ -20,11 +20,13 @@ venv-win/Scripts/python -c "import secrets; print(secrets.token_urlsafe(48))"   
 > Changing `JWT_SECRET` only logs everyone out.
 
 ## 3. Backend (Render)
-`render.yaml` defines the service. In the Render dashboard set:
+`render.yaml` defines the service. If you create it by hand instead: root directory `backend`, build `pip install -r requirements.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"`, health check `/api/health`.
+
+In the Render dashboard set (plus `PYTHON_VERSION=3.11.9`, `APP_MODE=web`, `CLOUD_AI_DAILY_LIMIT=50` if not using `render.yaml`):
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | Neon connection string |
+| `DATABASE_URL` | Neon **unpooled** connection string |
 | `ENCRYPTION_KEY` | from step 2 |
 | `JWT_SECRET` | from step 2 |
 | `CORS_ORIGINS` | your Vercel URL, e.g. `https://lexis.vercel.app` (no trailing slash) |
