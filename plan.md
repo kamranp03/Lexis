@@ -34,19 +34,19 @@ Fix what is unsafe or blocks both versions.
 
 ---
 
-## Phase 1 — AI provider layer
+## Phase 1 — AI provider layer ✅
 
 One switch that decides which AI model answers. Works on the current local setup right away.
 
 | # | Task | Where |
 |---|---|---|
-| 1.1 | Replace the Groq-only `get_llm()` with a provider factory: `groq`, `openai`, `claude`, `ollama`, `cloud` | `ai/nodes.py` → new `ai/providers.py` |
-| 1.2 | Add packages: `langchain-openai`, `langchain-anthropic`, `langchain-ollama`, `keyring` | `requirements.txt` |
-| 1.3 | Default model per provider in one dict (user can override). Groq `llama-3.3-70b-versatile`, OpenAI small model, Claude Haiku, Ollama `qwen2.5-coder:7b` | `ai/providers.py` |
-| 1.4 | AI settings API: `GET/PUT /ai/settings` (active provider + model), `POST /ai/settings/test` (sends one tiny prompt, returns ✓/✗) | `routers/ai.py` |
-| 1.5 | Key storage: desktop → OS keychain (`keyring`); web → encrypted column per user (Phase 2) | `services/secrets.py` |
-| 1.6 | Ollama endpoints: `GET /ai/ollama/status` (installed? running? model present?), `POST /ai/ollama/pull` (streams download progress via Ollama `/api/pull`) | `routers/ai.py` |
-| 1.7 | Minimal AI Settings screen: 3 radio options, provider dropdown + key box + Test button, Ollama status + "Set up" button with progress bar. **Functional only, no styling work** | `frontend/src/views/` |
+| 1.1 ✅ | Provider layer with one `invoke()` interface: `groq`, `openai`, `claude`, `ollama` + `cloud` mode. AI config travels in each request's state (ready for per-user settings) | `ai/providers.py`, `ai/nodes.py` |
+| 1.2 ✅ | Packages: official `openai` SDK (OpenAI, Groq and Ollama all speak this API) + official `anthropic` SDK. *Changed from LangChain wrappers: those forced a langchain-core 1.2→1.9 upgrade that risked breaking LangGraph* | `requirements.txt` |
+| 1.3 ✅ | Default model per provider (user can override): Groq `openai/gpt-oss-120b` (unchanged), OpenAI `gpt-4.1-mini`, Claude `claude-opus-5-5` (Sonnet/Haiku in the list), Ollama `qwen2.5-coder:7b` | `ai/providers.py` |
+| 1.4 ✅ | AI settings API: `GET/PUT /ai/settings`, `POST /ai/settings/test` (tests unsaved values), `DELETE /ai/settings/keys/{provider}` | `routers/ai_settings.py` |
+| 1.5 ✅ | Keys stored encrypted (same Fernet as connections) in `ai_settings`; API only ever returns `…last4`. *Changed from OS keychain: one code path for web + desktop; Phase 3.3 moves the Fernet key itself into the keychain, which protects everything* | `models/ai_settings.py`, `services/ai_settings.py` |
+| 1.6 ✅ | Ollama endpoints: `GET /ai/ollama/status`, `POST /ai/ollama/pull` (NDJSON progress stream). Desktop mode only | `routers/ai_settings.py` |
+| 1.7 ✅ | AI Settings screen (Sparkles icon in left rail): 3 options, provider dropdown, key box, model, Test/Save, Ollama checklist + model download with progress bar | `views/AISettingsView.tsx` |
 
 **Done when:** on the local setup you can switch between Groq, OpenAI, Claude and Ollama from the UI, and every AI feature (generate, fix, explain, optimize) works with each.
 

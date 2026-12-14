@@ -114,3 +114,76 @@ export const aiOptimize = (connection_id: number, query: string) =>
 
 export const aiFixError = (connection_id: number, query: string, error: string) =>
   api.post<AIResponse>('/ai/fix-error', { connection_id, query, error }).then(r => r.data);
+
+// --- AI settings ---
+export type AIMode = 'cloud' | 'local' | 'own_key';
+export type AIProvider = 'groq' | 'openai' | 'claude' | 'ollama';
+export type OwnKeyProvider = 'openai' | 'claude' | 'groq';
+
+export interface AISettings {
+  mode: AIMode;
+  own_key_provider: OwnKeyProvider;
+  models: Record<AIProvider, string>;
+  saved_keys: Record<OwnKeyProvider, string | null>; // "…abcd" or null
+  options: { cloud_available: boolean; local_allowed: boolean };
+  providers: Record<AIProvider, { label: string; models: string[]; default_model: string; key_hint: string }>;
+}
+
+export interface AISettingsUpdate {
+  mode: AIMode;
+  own_key_provider?: OwnKeyProvider;
+  model?: string;
+  api_key?: string;
+}
+
+export interface AITestResult { ok: boolean; message: string; reply?: string; latency_ms?: number }
+
+export interface OllamaStatus {
+  installed: boolean;
+  running: boolean;
+  version: string | null;
+  models: string[];
+  recommended_model: string;
+  has_recommended: boolean;
+  download_url: string;
+}
+
+export interface OllamaPullProgress { status?: string; total?: number; completed?: number; error?: string }
+
+export const getAISettings = () => api.get<AISettings>('/ai/settings').then(r => r.data);
+export const updateAISettings = (data: AISettingsUpdate) => api.put<AISettings>('/ai/settings', data).then(r => r.data);
+export const testAISettings = (data: AISettingsUpdate) => api.post<AITestResult>('/ai/settings/test', data).then(r => r.data);
+export const deleteAIKey = (provider: OwnKeyProvider) => api.delete<AISettings>(`/ai/settings/keys/${provider}`).then(r => r.data);
+export const getOllamaStatus = () => api.get<OllamaStatus>('/ai/ollama/status').then(r => r.data);
+
+/** Download an Ollama model; calls onProgress for each progress line. Resolves when done. */
+export async function pullOllamaModel(model: string, onProgress: (p: OllamaPullProgress) => void): Promise<void> {
+  const res = await fetch(`${import.meta.env.VITE_API_URL ?? ''}/api/ai/ollama/pull`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const p = JSON.parse(line) as OllamaPullProgress;
+      if (p.error) throw new Error(p.error);
+      onProgress(p);
+    }
+  }
+}
+
+/** Pull a readable message out of an axios error. */
+export const errorMessage = (e: unknown): string => {
+  const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+  return detail || (e instanceof Error ? e.message : 'Something went wrong');
+};

@@ -10,6 +10,8 @@ from app.database import get_db
 from app.models.connection import ConnectionORM, ConnectionConfig
 from app.ai.agent import agent
 from app.ai.tools import get_schema_context
+from app.ai.providers import friendly_error
+from app.services.ai_settings import current_llm_config
 from app.services.query_executor import execute_query
 from app.services.query_guard import check_dangerous
 from app.services.history_service import add_history
@@ -60,19 +62,21 @@ async def _get_conn_and_schema(conn_id: int, db: AsyncSession):
     conn = result.scalar_one_or_none()
     if not conn:
         raise HTTPException(404, "Connection not found")
+    llm = await current_llm_config(db)
     config = ConnectionConfig.model_validate_json(conn.config)
     schema = await asyncio.to_thread(get_schema_context, conn.db_type, config)
-    return conn, config, schema
+    return conn, config, schema, llm
 
 
 @router.post("/nl-to-query", response_model=AIResponse)
 async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
     """Convert natural language to a database query and optionally execute it."""
     try:
-        conn, config, schema = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
 
         state = {
             "user_input": data.prompt,
+            "llm": llm,
             "db_type": conn.db_type,
             "schema": schema,
         }
@@ -109,7 +113,8 @@ async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
                 if exec_result.error:
                     fix_state = {
                         "user_input": data.prompt,
-                        "db_type": conn.db_type,
+                        "llm": llm,
+            "db_type": conn.db_type,
                         "schema": schema,
                         "query": generated,
                         "error": exec_result.error,
@@ -117,22 +122,23 @@ async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
                     }
                     # Run just the fix node
                     from app.ai.nodes import fix_query
-                    fix_result = fix_query(fix_state)
+                    fix_result = await asyncio.to_thread(fix_query, fix_state)
                     response.fixed_query = fix_result.get("fixed_query")
 
         return response
 
     except Exception as e:
-        return AIResponse(error=str(e))
+        return AIResponse(error=friendly_error(e))
 
 
 @router.post("/explain-results", response_model=AIResponse)
 async def explain_results_endpoint(data: ExplainRequest, db: AsyncSession = Depends(get_db)):
     """Explain query results in plain English."""
     try:
-        conn, config, schema = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
         state = {
             "user_input": "Explain these results",
+            "llm": llm,
             "db_type": conn.db_type,
             "schema": schema,
             "query": data.query,
@@ -143,16 +149,17 @@ async def explain_results_endpoint(data: ExplainRequest, db: AsyncSession = Depe
         result = await asyncio.to_thread(explain_results, state)
         return AIResponse(explanation=result.get("explanation"))
     except Exception as e:
-        return AIResponse(error=str(e))
+        return AIResponse(error=friendly_error(e))
 
 
 @router.post("/optimize", response_model=AIResponse)
 async def optimize_endpoint(data: OptimizeRequest, db: AsyncSession = Depends(get_db)):
     """Suggest query optimizations."""
     try:
-        conn, config, schema = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
         state = {
             "user_input": "Optimize this query",
+            "llm": llm,
             "db_type": conn.db_type,
             "schema": schema,
             "query": data.query,
@@ -162,16 +169,17 @@ async def optimize_endpoint(data: OptimizeRequest, db: AsyncSession = Depends(ge
         result = await asyncio.to_thread(optimize_query, state)
         return AIResponse(optimization=result.get("optimization"))
     except Exception as e:
-        return AIResponse(error=str(e))
+        return AIResponse(error=friendly_error(e))
 
 
 @router.post("/fix-error", response_model=AIResponse)
 async def fix_error_endpoint(data: FixRequest, db: AsyncSession = Depends(get_db)):
     """Fix a broken query."""
     try:
-        conn, config, schema = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
         state = {
             "user_input": "Fix this query",
+            "llm": llm,
             "db_type": conn.db_type,
             "schema": schema,
             "query": data.query,
@@ -182,25 +190,26 @@ async def fix_error_endpoint(data: FixRequest, db: AsyncSession = Depends(get_db
         result = await asyncio.to_thread(fix_query, state)
         return AIResponse(fixed_query=result.get("fixed_query"))
     except Exception as e:
-        return AIResponse(error=str(e))
+        return AIResponse(error=friendly_error(e))
 
 
 @router.post("/explore-schema", response_model=AIResponse)
 async def explore_schema_endpoint(data: ExploreRequest, db: AsyncSession = Depends(get_db)):
     """Answer questions about the database schema."""
     try:
-        conn, config, schema = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
         state = {
             "user_input": data.question,
+            "llm": llm,
             "db_type": conn.db_type,
             "schema": schema,
             "intent": "explore",
         }
         from app.ai.nodes import explore_schema
-        result = explore_schema(state)
+        result = await asyncio.to_thread(explore_schema, state)
         return AIResponse(explanation=result.get("explanation"))
     except Exception as e:
-        return AIResponse(error=str(e))
+        return AIResponse(error=friendly_error(e))
 
 
 def _is_read_query(query: str, db_type: str) -> bool:

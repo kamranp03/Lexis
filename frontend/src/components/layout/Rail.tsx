@@ -1,4 +1,4 @@
-import { Database, Workflow, SquareTerminal, History, Moon, Sun, Home } from 'lucide-react';
+import { Database, Workflow, SquareTerminal, History, Moon, Sun, Home, Sparkles } from 'lucide-react';
 import { useAppStore, type View } from '../../stores/appStore';
 import { LogoMark } from '../brand/Logo';
 
@@ -7,6 +7,7 @@ const items: { id: View; icon: typeof Database; label: string }[] = [
   { id: 'schema', icon: Workflow, label: 'Schema diagram' },
   { id: 'console', icon: SquareTerminal, label: 'SQL console' },
   { id: 'history', icon: History, label: 'Query history' },
+  { id: 'ai', icon: Sparkles, label: 'AI settings' },
 ];
 
 export function Rail() {

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { getTableDetail, type Connection, type QueryResult, type HistoryEntry, type TableInfo, type TableDetail } from '../api/client';
 
-export type View = 'databases' | 'schema' | 'console' | 'history';
+export type View = 'databases' | 'schema' | 'console' | 'history' | 'ai';
 
 interface AppState {
   // Navigation
@@ -52,7 +52,7 @@ interface AppState {
 const savedView = (localStorage.getItem('lexis-view') as View) || 'databases';
 
 export const useAppStore = create<AppState>((set) => ({
-  view: ['databases', 'schema', 'console', 'history'].includes(savedView) ? savedView : 'databases',
+  view: ['databases', 'schema', 'console', 'history', 'ai'].includes(savedView) ? savedView : 'databases',
   setView: (view) => { localStorage.setItem('lexis-view', view); set({ view }); },
 
   connections: [],

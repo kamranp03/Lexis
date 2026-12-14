@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import init_db
-from app.routers import connections, query, history, schema, ai
+from app.routers import connections, query, history, schema, ai, ai_settings
 
 
 @asynccontextmanager
@@ -28,6 +28,7 @@ app.include_router(query.router)
 app.include_router(history.router)
 app.include_router(schema.router)
 app.include_router(ai.router)
+app.include_router(ai_settings.router)
 
 
 @app.get("/api/health")

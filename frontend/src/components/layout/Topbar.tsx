@@ -7,6 +7,7 @@ const TITLES: Record<View, string> = {
   schema: 'Schema',
   console: 'SQL Console',
   history: 'History',
+  ai: 'AI Settings',
 };
 
 const TABS: { id: View; label: string; icon: typeof Workflow }[] = [

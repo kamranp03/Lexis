@@ -1,7 +1,7 @@
 """LangGraph agent for DB Pro AI features."""
 
 from langgraph.graph import StateGraph, END
-from typing import TypedDict, Optional
+from typing import Any, TypedDict, Optional
 
 from app.ai.nodes import (
     route_intent, generate_query, explain_results,
@@ -11,6 +11,7 @@ from app.ai.nodes import (
 
 class AgentState(TypedDict, total=False):
     # Inputs
+    llm: Any               # LLMConfig chosen in AI Settings
     user_input: str
     db_type: str
     schema: str

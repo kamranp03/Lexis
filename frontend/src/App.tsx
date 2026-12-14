@@ -8,6 +8,7 @@ import { DatabasesView } from './views/DatabasesView';
 import { SchemaView } from './views/SchemaView';
 import { ConsoleView } from './views/ConsoleView';
 import { HistoryView } from './views/HistoryView';
+import { AISettingsView } from './views/AISettingsView';
 import { useAppStore } from './stores/appStore';
 import { getConnections, getTables, getHistory } from './api/client';
 
@@ -46,7 +47,7 @@ function App() {
   return (
     <div className="flex h-screen overflow-hidden bg-app text-ink-2">
       <Rail />
-      {view !== 'databases' && <Explorer />}
+      {view !== 'databases' && view !== 'ai' && <Explorer />}
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main className="min-h-0 flex-1">
@@ -54,6 +55,7 @@ function App() {
           {view === 'schema' && <SchemaView />}
           {view === 'console' && <ConsoleView />}
           {view === 'history' && <HistoryView />}
+          {view === 'ai' && <AISettingsView />}
         </main>
         <StatusBar />
       </div>

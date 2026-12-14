@@ -3,20 +3,19 @@
 import re
 from difflib import get_close_matches
 
-from langchain_groq import ChatGroq
 from app.ai.prompts import (
     ROUTER_PROMPT, QUERY_GEN_PROMPT, EXPLAIN_PROMPT,
     OPTIMIZE_PROMPT, FIX_PROMPT, EXPLORE_PROMPT,
 )
-from app.config import settings
+from app.ai.providers import AIConfigError, ChatLLM, build_llm
 
 
-def get_llm(temperature: float = 0.6) -> ChatGroq:
-    return ChatGroq(
-        api_key=settings.GROQ_API_KEY,
-        model_name="openai/gpt-oss-120b",
-        temperature=temperature,
-    )
+def get_llm(state: dict, temperature: float = 0.6) -> ChatLLM:
+    """Build the LLM chosen in AI Settings; the router puts its config in state["llm"]."""
+    cfg = state.get("llm")
+    if cfg is None:
+        raise AIConfigError("AI is not configured.")
+    return build_llm(cfg, temperature)
 
 
 def clean_query_response(content: str) -> str:
@@ -151,7 +150,7 @@ def _remove_string_literals(query: str) -> str:
 
 def route_intent(state: dict) -> dict:
     """Classify user intent."""
-    llm = get_llm()
+    llm = get_llm(state)
     user_input = state["user_input"]
     response = llm.invoke([
         {"role": "system", "content": ROUTER_PROMPT},
@@ -167,7 +166,7 @@ def route_intent(state: dict) -> dict:
 
 def generate_query(state: dict) -> dict:
     """Generate a database query from natural language."""
-    llm = get_llm()
+    llm = get_llm(state)
     prompt = QUERY_GEN_PROMPT.format(
         db_type=state["db_type"],
         schema=state["schema"],
@@ -182,7 +181,7 @@ def generate_query(state: dict) -> dict:
 
 def explain_results(state: dict) -> dict:
     """Explain query results in plain English."""
-    llm = get_llm()
+    llm = get_llm(state)
     import json
     results_str = json.dumps(state.get("results_preview", [])[:20], indent=2, default=str)
     prompt = EXPLAIN_PROMPT.format(
@@ -199,7 +198,7 @@ def explain_results(state: dict) -> dict:
 
 def optimize_query(state: dict) -> dict:
     """Suggest query optimizations."""
-    llm = get_llm()
+    llm = get_llm(state)
     prompt = OPTIMIZE_PROMPT.format(
         db_type=state["db_type"],
         schema=state["schema"],
@@ -214,7 +213,7 @@ def optimize_query(state: dict) -> dict:
 
 def fix_query(state: dict) -> dict:
     """Fix a broken query."""
-    llm = get_llm(temperature=0.0)
+    llm = get_llm(state, temperature=0.0)
     schema = state["schema"]
     prompt = FIX_PROMPT.format(
         db_type=state["db_type"],
@@ -239,7 +238,7 @@ def fix_query(state: dict) -> dict:
 
 def explore_schema(state: dict) -> dict:
     """Answer schema-related questions."""
-    llm = get_llm()
+    llm = get_llm(state)
     prompt = EXPLORE_PROMPT.format(
         db_type=state["db_type"],
         schema=state["schema"],

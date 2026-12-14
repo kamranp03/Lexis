@@ -31,7 +31,11 @@ class Settings(BaseSettings):
     # Required in web mode. In desktop mode it is generated on first run if empty.
     ENCRYPTION_KEY: str = ""
 
+    # Server key used for "Lexis Cloud AI"
     GROQ_API_KEY: str = ""
+
+    # Local Ollama server (desktop mode only)
+    OLLAMA_URL: str = "http://localhost:11434"
 
     @property
     def cors_origins(self) -> list[str]:
