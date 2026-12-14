@@ -5,6 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
 from app.database import get_db
+from app.services.auth import CurrentUser, get_current_user
+from app.services.ownership import get_owned_connection
 from app.models.connection import ConnectionORM, ConnectionConfig
 from app.models.query import QueryRequest, QueryResult
 from app.services.query_executor import execute_query
@@ -15,12 +17,10 @@ router = APIRouter(prefix="/api/query", tags=["query"])
 
 
 @router.post("/execute", response_model=QueryResult)
-async def run_query(data: QueryRequest, db: AsyncSession = Depends(get_db)):
-    # Fetch connection
-    result = await db.execute(select(ConnectionORM).where(ConnectionORM.id == data.connection_id))
-    conn = result.scalar_one_or_none()
-    if not conn:
-        raise HTTPException(404, "Connection not found")
+async def run_query(
+    data: QueryRequest, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
+    conn = await get_owned_connection(db, data.connection_id, user)
 
     config = ConnectionConfig.model_validate_json(conn.config)
 
@@ -39,6 +39,7 @@ async def run_query(data: QueryRequest, db: AsyncSession = Depends(get_db)):
     # Save to history
     await add_history(
         db=db,
+        user_id=user.id,
         connection_id=conn.id,
         query_text=data.query,
         query_type="raw",

@@ -1,9 +1,14 @@
 import { create } from 'zustand';
-import { getTableDetail, type Connection, type QueryResult, type HistoryEntry, type TableInfo, type TableDetail } from '../api/client';
+import { getTableDetail, type AppMode, type AuthUser, type Connection, type QueryResult, type HistoryEntry, type TableInfo, type TableDetail } from '../api/client';
 
 export type View = 'databases' | 'schema' | 'console' | 'history' | 'ai';
 
 interface AppState {
+  // Session: desktop = no login; web = logged-in user
+  appMode: AppMode;
+  user: AuthUser | null;
+  setSession: (appMode: AppMode, user: AuthUser | null) => void;
+
   // Navigation
   view: View;
   setView: (v: View) => void;
@@ -52,6 +57,10 @@ interface AppState {
 const savedView = (localStorage.getItem('lexis-view') as View) || 'databases';
 
 export const useAppStore = create<AppState>((set) => ({
+  appMode: 'desktop',
+  user: null,
+  setSession: (appMode, user) => set({ appMode, user }),
+
   view: ['databases', 'schema', 'console', 'history', 'ai'].includes(savedView) ? savedView : 'databases',
   setView: (view) => { localStorage.setItem('lexis-view', view); set({ view }); },
 

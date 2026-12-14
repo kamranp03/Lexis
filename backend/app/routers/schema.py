@@ -3,6 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.database import get_db
+from app.services.auth import CurrentUser, get_current_user
+from app.services.ownership import get_owned_connection
 from app.models.connection import ConnectionORM, ConnectionConfig
 from app.services.db_manager import get_connection
 
@@ -10,8 +12,8 @@ router = APIRouter(prefix="/api/schema", tags=["schema"])
 
 
 @router.get("/{conn_id}/tables")
-async def list_tables(conn_id: int, db: AsyncSession = Depends(get_db)):
-    conn_orm = await _get_conn(conn_id, db)
+async def list_tables(conn_id: int, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+    conn_orm = await get_owned_connection(db, conn_id, user)
     config = ConnectionConfig.model_validate_json(conn_orm.config)
     try:
         if conn_orm.db_type == "postgresql":
@@ -30,8 +32,8 @@ async def list_tables(conn_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{conn_id}/tables/{table_name}")
-async def table_detail(conn_id: int, table_name: str, db: AsyncSession = Depends(get_db)):
-    conn_orm = await _get_conn(conn_id, db)
+async def table_detail(conn_id: int, table_name: str, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+    conn_orm = await get_owned_connection(db, conn_id, user)
     config = ConnectionConfig.model_validate_json(conn_orm.config)
     try:
         if conn_orm.db_type == "postgresql":
@@ -49,12 +51,7 @@ async def table_detail(conn_id: int, table_name: str, db: AsyncSession = Depends
         raise HTTPException(400, f"Could not connect: {e}")
 
 
-async def _get_conn(conn_id: int, db: AsyncSession) -> ConnectionORM:
-    result = await db.execute(select(ConnectionORM).where(ConnectionORM.id == conn_id))
-    conn = result.scalar_one_or_none()
-    if not conn:
-        raise HTTPException(404, "Connection not found")
-    return conn
+
 
 
 # --- PostgreSQL ---

@@ -1,0 +1,162 @@
+import pytest
+
+from app.ai.providers import LLMResponse
+from app.config import settings
+from app.services.crypto import decrypt
+
+PUBLIC = {"host": "8.8.8.8", "port": 5432, "username": "u", "password": "secret-pw", "database": "d"}
+
+
+def _conn(client, headers, config=PUBLIC, name="db"):
+    return client.post("/api/connections", headers=headers,
+                       json={"name": name, "db_type": "postgresql", "config": config})
+
+
+# --- auth --------------------------------------------------------------------
+def test_status_reports_web_mode(client):
+    assert client.get("/api/status").json()["app_mode"] == "web"
+
+
+def test_register_login_me(client):
+    r = client.post("/api/auth/register", json={"email": "  Alice@Example.com ", "password": "password123"})
+    assert r.status_code == 200
+    assert r.json()["user"]["email"] == "alice@example.com"
+
+    assert client.post("/api/auth/register", json={"email": "alice@example.com", "password": "password123"}).status_code == 409
+    assert client.post("/api/auth/login", json={"email": "alice@example.com", "password": "wrong-pass"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "password123"}).status_code == 401
+
+    token = client.post("/api/auth/login", json={"email": "ALICE@example.com", "password": "password123"}).json()["token"]
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
+    assert me["email"] == "alice@example.com"
+
+
+@pytest.mark.parametrize("email,password", [("bad-email", "password123"), ("a@b.co", "short")])
+def test_register_validation(client, email, password):
+    assert client.post("/api/auth/register", json={"email": email, "password": password}).status_code == 400
+
+
+@pytest.mark.parametrize("path", ["/api/connections", "/api/history", "/api/ai/settings", "/api/auth/me"])
+def test_requires_login(client, path):
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+
+
+def test_login_rate_limited(client):
+    codes = [client.post("/api/auth/login", json={"email": "x@example.com", "password": "password123"}).status_code
+             for _ in range(12)]
+    assert 429 in codes
+
+
+# --- isolation -----------------------------------------------------------------
+def test_users_cannot_see_each_others_data(client, make_user):
+    alice, bob = make_user(), make_user()
+    conn_id = _conn(client, alice).json()["id"]
+
+    assert client.get("/api/connections", headers=bob).json() == []
+    assert client.post(f"/api/connections/{conn_id}/test", headers=bob).status_code == 404
+    assert client.put(f"/api/connections/{conn_id}", headers=bob, json={"name": "hacked"}).status_code == 404
+    assert client.delete(f"/api/connections/{conn_id}", headers=bob).status_code == 404
+    assert client.post("/api/query/execute", headers=bob, json={"connection_id": conn_id, "query": "SELECT 1"}).status_code == 404
+    assert client.get(f"/api/schema/{conn_id}/tables", headers=bob).status_code == 404
+    assert client.post("/api/ai/optimize", headers=bob, json={"connection_id": conn_id, "query": "SELECT 1"}).json()["error"]
+
+    # still there for Alice
+    assert [c["id"] for c in client.get("/api/connections", headers=alice).json()] == [conn_id]
+
+
+def test_ai_settings_are_per_user(client, make_user):
+    alice, bob = make_user(), make_user()
+    client.put("/api/ai/settings", headers=alice,
+               json={"mode": "own_key", "own_key_provider": "openai", "api_key": "sk-alice-1234"})
+    assert client.get("/api/ai/settings", headers=bob).json()["saved_keys"]["openai"] is None
+    assert client.get("/api/ai/settings", headers=alice).json()["saved_keys"]["openai"] == "…1234"
+
+
+# --- private hosts blocked (SSRF) ----------------------------------------------
+@pytest.mark.parametrize("config", [
+    {"host": "localhost"},
+    {"host": "127.0.0.1"},
+    {"host": "10.0.0.5"},
+    {"host": "192.168.1.10"},
+    {"host": "169.254.169.254"},   # cloud metadata endpoint
+    {"host": "::1"},
+    {},                             # empty host defaults to localhost
+    {"uri": "postgresql://u:p@127.0.0.1:5432/db"},
+    {"uri": "mongodb://u:p@8.8.8.8:27017,10.0.0.1:27017/db"},  # one private host in a list
+])
+def test_private_hosts_blocked(client, make_user, config):
+    r = _conn(client, make_user(), config=config)
+    assert r.status_code == 400
+    assert "desktop app" in r.json()["detail"]
+
+
+def test_public_host_allowed(client, make_user):
+    assert _conn(client, make_user()).status_code == 200
+
+
+def test_update_cannot_switch_to_private_host(client, make_user):
+    h = make_user()
+    conn_id = _conn(client, h).json()["id"]
+    r = client.put(f"/api/connections/{conn_id}", headers=h, json={"config": {"host": "127.0.0.1"}})
+    assert r.status_code == 400
+
+
+def test_local_ai_not_available_on_web(client, make_user):
+    r = client.put("/api/ai/settings", headers=make_user(), json={"mode": "local"})
+    assert r.status_code == 400
+
+
+# --- saved passwords never leave the server --------------------------------------
+def test_password_masked_and_kept_on_edit(client, make_user):
+    h = make_user()
+    uri = "postgresql://bob:uri-secret@8.8.8.8:5432/db"
+    created = _conn(client, h, config={"uri": uri}).json()
+    assert created["config"]["uri"] == "postgresql://bob:****@8.8.8.8:5432/db"
+    assert created["has_password"] is True
+
+    # Edit name + send the masked URI back unchanged → real password is kept
+    client.put(f"/api/connections/{created['id']}", headers=h,
+               json={"name": "renamed", "config": {"uri": created["config"]["uri"]}})
+
+    from sqlalchemy import create_engine, text
+    engine = create_engine(settings.database_url.replace("+aiosqlite", "").replace("+asyncpg", "+psycopg2"))
+    with engine.connect() as c:
+        raw = c.execute(text("SELECT config FROM connections WHERE id = :i"), {"i": created["id"]}).scalar()
+    assert "uri-secret" in decrypt(raw)
+    assert "uri-secret" not in raw
+
+
+def test_form_password_kept_when_left_empty(client, make_user):
+    h = make_user()
+    created = _conn(client, h).json()
+    r = client.put(f"/api/connections/{created['id']}", headers=h,
+                   json={"config": {**PUBLIC, "password": ""}}).json()
+    assert r["has_password"] is True
+
+
+# --- Cloud AI daily limit ------------------------------------------------------
+def test_cloud_ai_daily_limit(client, make_user, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "server-key")
+    monkeypatch.setattr(settings, "CLOUD_AI_DAILY_LIMIT", 2)
+
+    class Fake:
+        def invoke(self, messages):
+            return LLMResponse(content="OK")
+    monkeypatch.setattr("app.ai.nodes.build_llm", lambda cfg, temperature=0.6: Fake())
+    monkeypatch.setattr("app.routers.ai.get_schema_context", lambda db_type, config: "TABLE t:")
+
+    h, other = make_user(), make_user()
+    conn_id = _conn(client, h).json()["id"]
+    call = lambda: client.post("/api/ai/optimize", headers=h, json={"connection_id": conn_id, "query": "SELECT 1"}).json()  # noqa: E731
+
+    assert call()["optimization"] == "OK"
+    assert call()["optimization"] == "OK"
+    third = call()
+    assert third["optimization"] is None
+    assert "2 free Lexis Cloud AI requests" in third["error"]
+    assert "Private Local AI" not in third["error"]  # web has no local option
+
+    s = client.get("/api/ai/settings", headers=h).json()
+    assert s["cloud_usage"] == {"used": 2, "limit": 2}
+    assert client.get("/api/ai/settings", headers=other).json()["cloud_usage"]["used"] == 0

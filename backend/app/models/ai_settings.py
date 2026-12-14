@@ -1,14 +1,15 @@
-from sqlalchemy import Column, Integer, String, Text
+from sqlalchemy import Column, ForeignKey, Integer, String, Text
 
 from app.database import Base
 from app.services.crypto import EncryptedString
 
 
 class AISettingsORM(Base):
-    """Which AI answers. Single row for now; Phase 2 adds user_id (one row per user)."""
+    """Which AI answers. One row per user."""
     __tablename__ = "ai_settings"
 
-    id = Column(Integer, primary_key=True)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True)
     mode = Column(String, nullable=False, default="cloud")      # cloud | local | own_key
     own_key_provider = Column(String, nullable=False, default="openai")  # openai | claude | groq
     models = Column(Text, nullable=False, default="{}")          # JSON {provider: model}

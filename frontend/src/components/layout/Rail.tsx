@@ -1,4 +1,5 @@
-import { Database, Workflow, SquareTerminal, History, Moon, Sun, Home, Sparkles } from 'lucide-react';
+import { Database, Workflow, SquareTerminal, History, Moon, Sun, Home, Sparkles, LogOut } from 'lucide-react';
+import { logout } from '../../api/client';
 import { useAppStore, type View } from '../../stores/appStore';
 import { LogoMark } from '../brand/Logo';
 
@@ -11,7 +12,7 @@ const items: { id: View; icon: typeof Database; label: string }[] = [
 ];
 
 export function Rail() {
-  const { view, setView, darkMode, toggleDarkMode } = useAppStore();
+  const { view, setView, darkMode, toggleDarkMode, user } = useAppStore();
 
   return (
     <nav className="flex w-[56px] shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-3">
@@ -38,6 +39,11 @@ export function Rail() {
       })}
 
       <div className="mt-auto flex flex-col items-center gap-1">
+        {user && (
+          <button onClick={logout} title={`Log out (${user.email})`} aria-label="Log out" className="icon-btn h-9 w-9">
+            <LogOut size={16} strokeWidth={1.75} />
+          </button>
+        )}
         <a href="/" title="Back to site" aria-label="Back to site" className="icon-btn h-9 w-9">
           <Home size={16} strokeWidth={1.75} />
         </a>

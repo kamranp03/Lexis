@@ -10,6 +10,7 @@ class QueryHistoryORM(Base):
     __tablename__ = "query_history"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
     connection_id = Column(Integer, ForeignKey("connections.id", ondelete="CASCADE"))
     query_text = Column(String, nullable=False)
     query_type = Column(String, nullable=False, default="raw")  # raw | nlp_generated

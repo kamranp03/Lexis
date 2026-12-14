@@ -98,6 +98,8 @@ export function AISettingsView() {
                   <div className="text-[12.5px] text-ink-muted">
                     {disabled ? 'Available in the desktop app.' : m.desc}
                     {m.id === 'cloud' && !settings.options.cloud_available && ' (Not available on this server.)'}
+                    {m.id === 'cloud' && settings.options.cloud_available && settings.cloud_usage.limit > 0 &&
+                      ` Used today: ${settings.cloud_usage.used} of ${settings.cloud_usage.limit}.`}
                   </div>
                 </div>
               </label>

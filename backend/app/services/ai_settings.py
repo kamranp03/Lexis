@@ -3,6 +3,7 @@ import json
 from typing import Literal, Optional
 
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.providers import (
@@ -10,9 +11,9 @@ from app.ai.providers import (
 )
 from app.config import settings
 from app.models.ai_settings import AISettingsORM
+from app.services.usage import consume_cloud_request
 
 Mode = Literal["cloud", "local", "own_key"]
-SETTINGS_ROW_ID = 1
 
 
 class AISettingsUpdate(BaseModel):
@@ -22,10 +23,10 @@ class AISettingsUpdate(BaseModel):
     api_key: Optional[str] = None   # new key for own_key_provider; empty = keep saved key
 
 
-async def load(db: AsyncSession) -> AISettingsORM:
-    row = await db.get(AISettingsORM, SETTINGS_ROW_ID)
+async def load(db: AsyncSession, user_id: int) -> AISettingsORM:
+    row = (await db.execute(select(AISettingsORM).where(AISettingsORM.user_id == user_id))).scalar_one_or_none()
     if row is None:
-        row = AISettingsORM(id=SETTINGS_ROW_ID, mode="cloud", own_key_provider="openai", models="{}", api_keys="{}")
+        row = AISettingsORM(user_id=user_id, mode="cloud", own_key_provider="openai", models="{}", api_keys="{}")
         db.add(row)
         await db.commit()
     return row
@@ -73,9 +74,9 @@ def config_for(row: AISettingsORM, update: Optional[AISettingsUpdate] = None) ->
     return LLMConfig(provider=provider, model=model, api_key=key)
 
 
-async def save(db: AsyncSession, update: AISettingsUpdate) -> AISettingsORM:
+async def save(db: AsyncSession, user_id: int, update: AISettingsUpdate) -> AISettingsORM:
     _validate(update)
-    row = await load(db)
+    row = await load(db, user_id)
     row.mode = update.mode
     if update.own_key_provider in OWN_KEY_PROVIDERS:
         row.own_key_provider = update.own_key_provider
@@ -101,8 +102,8 @@ async def save(db: AsyncSession, update: AISettingsUpdate) -> AISettingsORM:
     return row
 
 
-async def remove_key(db: AsyncSession, provider: str) -> AISettingsORM:
-    row = await load(db)
+async def remove_key(db: AsyncSession, user_id: int, provider: str) -> AISettingsORM:
+    row = await load(db, user_id)
     keys = keys_of(row)
     keys.pop(provider, None)
     row.api_keys = json.dumps(keys)
@@ -112,5 +113,9 @@ async def remove_key(db: AsyncSession, provider: str) -> AISettingsORM:
     return row
 
 
-async def current_llm_config(db: AsyncSession) -> LLMConfig:
-    return config_for(await load(db))
+async def current_llm_config(db: AsyncSession, user_id: int) -> LLMConfig:
+    """The user's chosen AI. Cloud AI requests are counted against the daily limit here."""
+    cfg = config_for(await load(db, user_id))
+    if cfg.is_cloud:
+        await consume_cloud_request(db, user_id)
+    return cfg

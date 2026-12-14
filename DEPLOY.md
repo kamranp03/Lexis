@@ -1,0 +1,58 @@
+# Deploying the Lexis web version
+
+Backend on **Render**, frontend on **Vercel**, app database on **Neon** (all have free tiers).
+The web version only connects to databases on the internet; local databases need the desktop app.
+
+## 1. Database (Neon)
+1. Create a project at neon.tech.
+2. Copy the connection string (`postgresql://...?sslmode=require`). Lexis converts it for the async driver itself.
+
+## 2. Secrets
+Generate once and store them somewhere safe (password manager):
+
+```bash
+cd backend
+venv-win/Scripts/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # ENCRYPTION_KEY
+venv-win/Scripts/python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # JWT_SECRET
+```
+
+> **Never change or lose `ENCRYPTION_KEY`** after users save connections: their saved passwords and API keys become unreadable.
+> Changing `JWT_SECRET` only logs everyone out.
+
+## 3. Backend (Render)
+`render.yaml` defines the service. In the Render dashboard set:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | Neon connection string |
+| `ENCRYPTION_KEY` | from step 2 |
+| `JWT_SECRET` | from step 2 |
+| `CORS_ORIGINS` | your Vercel URL, e.g. `https://lexis.vercel.app` (no trailing slash) |
+| `GROQ_API_KEY` | Groq key for Lexis Cloud AI (leave empty to disable Cloud AI) |
+
+`APP_MODE=web` and `CLOUD_AI_DAILY_LIMIT=50` come from `render.yaml`.
+The server refuses to start if `DATABASE_URL`, `ENCRYPTION_KEY` or `JWT_SECRET` is missing.
+Tables are created automatically on first start.
+
+## 4. Frontend (Vercel)
+- Root directory: `frontend`
+- Environment variable: `VITE_API_URL` = your Render URL, e.g. `https://smartquery-backend.onrender.com`
+- `vercel.json` makes `/app` work on refresh.
+
+## 5. Smoke test after each deploy
+1. Open `<vercel-url>/app` → login screen appears.
+2. Create an account.
+3. Add a connection with `localhost` → clear "use the desktop app" error.
+4. Add a real cloud database (e.g. a second Neon database) → **Test** succeeds → run `SELECT 1`.
+5. AI Settings → Lexis Cloud AI → **Test** → ✓, and "Used today" counts up after an AI action.
+6. Log out → log in again → your connection is still there.
+7. Open a private window, create a second account → it sees no connections from the first.
+
+## Tests
+```bash
+cd backend
+venv-win/Scripts/python -m pytest            # desktop mode
+venv-win/Scripts/python -m pytest tests_web  # web mode (SQLite)
+# Against Postgres (needs asyncpg to load; it is blocked on some Windows machines, works on Linux/Render):
+TEST_WEB_DATABASE_URL=postgresql://... python -m pytest tests_web
+```

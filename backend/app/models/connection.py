@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, func
+from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, func
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
@@ -12,6 +12,7 @@ class ConnectionORM(Base):
     __tablename__ = "connections"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name = Column(String, nullable=False)
     db_type = Column(String, nullable=False)  # postgresql | mongodb | oracle
     config = Column(EncryptedString, nullable=False)  # JSON string, encrypted at rest
@@ -45,7 +46,8 @@ class ConnectionResponse(BaseModel):
     id: int
     name: str
     db_type: str
-    config: ConnectionConfig
+    config: ConnectionConfig  # password removed, URI password masked
+    has_password: bool = False
     created_at: datetime
     last_used: Optional[datetime] = None
 

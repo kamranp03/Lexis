@@ -1,12 +1,27 @@
 services:
   - type: web
-    name: smartquery-backend
+    name: smartquery-backend  # keep: renaming creates a new Render service
     env: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port 10000
+    # --proxy-headers: real client IP behind Render's proxy (needed for rate limits)
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port 10000 --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: APP_MODE
+        value: web
+      - key: CLOUD_AI_DAILY_LIMIT
+        value: "50"
+      # Set these in the Render dashboard (secrets, never commit):
+      - key: DATABASE_URL        # Neon connection string
+        sync: false
+      - key: ENCRYPTION_KEY      # never change after first deploy, or saved connections become unreadable
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CORS_ORIGINS        # your Vercel URL, e.g. https://lexis.vercel.app
+        sync: false
       - key: GROQ_API_KEY
         sync: false

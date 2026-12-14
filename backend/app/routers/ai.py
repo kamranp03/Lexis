@@ -1,6 +1,6 @@
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -15,6 +15,9 @@ from app.services.ai_settings import current_llm_config
 from app.services.query_executor import execute_query
 from app.services.query_guard import check_dangerous
 from app.services.history_service import add_history
+from app.services.auth import CurrentUser, get_current_user
+from app.services.ownership import get_owned_connection
+from app.services.rate_limit import limiter
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -57,22 +60,23 @@ class AIResponse(BaseModel):
     error: Optional[str] = None
 
 
-async def _get_conn_and_schema(conn_id: int, db: AsyncSession):
-    result = await db.execute(select(ConnectionORM).where(ConnectionORM.id == conn_id))
-    conn = result.scalar_one_or_none()
-    if not conn:
-        raise HTTPException(404, "Connection not found")
-    llm = await current_llm_config(db)
+async def _get_conn_and_schema(conn_id: int, db: AsyncSession, user: CurrentUser):
+    conn = await get_owned_connection(db, conn_id, user)
+    llm = await current_llm_config(db, user.id)
     config = ConnectionConfig.model_validate_json(conn.config)
     schema = await asyncio.to_thread(get_schema_context, conn.db_type, config)
     return conn, config, schema, llm
 
 
 @router.post("/nl-to-query", response_model=AIResponse)
-async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("30/minute")
+async def nl_to_query(
+    request: Request, data: NLQueryRequest,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     """Convert natural language to a database query and optionally execute it."""
     try:
-        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db, user)
 
         state = {
             "user_input": data.prompt,
@@ -99,6 +103,7 @@ async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
                 # Save to history
                 await add_history(
                     db=db,
+                    user_id=user.id,
                     connection_id=conn.id,
                     query_text=generated,
                     query_type="nlp_generated",
@@ -132,10 +137,14 @@ async def nl_to_query(data: NLQueryRequest, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/explain-results", response_model=AIResponse)
-async def explain_results_endpoint(data: ExplainRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("30/minute")
+async def explain_results_endpoint(
+    request: Request, data: ExplainRequest,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     """Explain query results in plain English."""
     try:
-        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db, user)
         state = {
             "user_input": "Explain these results",
             "llm": llm,
@@ -153,10 +162,14 @@ async def explain_results_endpoint(data: ExplainRequest, db: AsyncSession = Depe
 
 
 @router.post("/optimize", response_model=AIResponse)
-async def optimize_endpoint(data: OptimizeRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("30/minute")
+async def optimize_endpoint(
+    request: Request, data: OptimizeRequest,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     """Suggest query optimizations."""
     try:
-        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db, user)
         state = {
             "user_input": "Optimize this query",
             "llm": llm,
@@ -173,10 +186,14 @@ async def optimize_endpoint(data: OptimizeRequest, db: AsyncSession = Depends(ge
 
 
 @router.post("/fix-error", response_model=AIResponse)
-async def fix_error_endpoint(data: FixRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("30/minute")
+async def fix_error_endpoint(
+    request: Request, data: FixRequest,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     """Fix a broken query."""
     try:
-        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db, user)
         state = {
             "user_input": "Fix this query",
             "llm": llm,
@@ -194,10 +211,14 @@ async def fix_error_endpoint(data: FixRequest, db: AsyncSession = Depends(get_db
 
 
 @router.post("/explore-schema", response_model=AIResponse)
-async def explore_schema_endpoint(data: ExploreRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("30/minute")
+async def explore_schema_endpoint(
+    request: Request, data: ExploreRequest,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     """Answer questions about the database schema."""
     try:
-        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db)
+        conn, config, schema, llm = await _get_conn_and_schema(data.connection_id, db, user)
         state = {
             "user_input": data.question,
             "llm": llm,

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,9 @@ from app.ai.providers import (
 from app.config import settings
 from app.database import get_db
 from app.services import ai_settings as svc
+from app.services.auth import CurrentUser, get_current_user
+from app.services.rate_limit import limiter
+from app.services.usage import used_today
 
 router = APIRouter(prefix="/api/ai", tags=["ai-settings"])
 
@@ -26,7 +29,7 @@ router = APIRouter(prefix="/api/ai", tags=["ai-settings"])
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
-def _settings_response(row) -> dict:
+def _settings_response(row, cloud_used: int) -> dict:
     keys = svc.keys_of(row)
     return {
         "mode": row.mode,
@@ -34,6 +37,7 @@ def _settings_response(row) -> dict:
         "models": {p: svc.models_of(row).get(p) or "" for p in PROVIDERS},
         # Never return keys, only whether one is saved + last 4 chars
         "saved_keys": {p: (f"…{keys[p][-4:]}" if keys.get(p) else None) for p in OWN_KEY_PROVIDERS},
+        "cloud_usage": {"used": cloud_used, "limit": settings.CLOUD_AI_DAILY_LIMIT},
         "options": {
             "cloud_available": bool(settings.GROQ_API_KEY),
             "local_allowed": settings.APP_MODE == "desktop",
@@ -47,25 +51,31 @@ def _settings_response(row) -> dict:
 
 
 @router.get("/settings")
-async def get_settings(db: AsyncSession = Depends(get_db)):
-    return _settings_response(await svc.load(db))
+async def get_settings(db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+    return _settings_response(await svc.load(db, user.id), await used_today(db, user.id))
 
 
 @router.put("/settings")
-async def update_settings(data: svc.AISettingsUpdate, db: AsyncSession = Depends(get_db)):
+async def update_settings(
+    data: svc.AISettingsUpdate, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     try:
-        row = await svc.save(db, data)
+        row = await svc.save(db, user.id, data)
     except AIConfigError as e:
         raise HTTPException(400, str(e))
-    return _settings_response(row)
+    return _settings_response(row, await used_today(db, user.id))
 
 
 @router.post("/settings/test")
-async def test_settings(data: svc.AISettingsUpdate, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def test_settings(
+    request: Request, data: svc.AISettingsUpdate,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
     """Send one tiny prompt with the given (unsaved) settings. Always 200; check `ok`."""
     start = time.time()
     try:
-        cfg = svc.config_for(await svc.load(db), data)
+        cfg = svc.config_for(await svc.load(db, user.id), data)
         llm = build_llm(cfg, temperature=0)
         reply = await asyncio.to_thread(
             llm.invoke, [{"role": "user", "content": "Reply with exactly: OK"}]
@@ -81,10 +91,10 @@ async def test_settings(data: svc.AISettingsUpdate, db: AsyncSession = Depends(g
 
 
 @router.delete("/settings/keys/{provider}")
-async def delete_key(provider: str, db: AsyncSession = Depends(get_db)):
+async def delete_key(provider: str, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
     if provider not in OWN_KEY_PROVIDERS:
         raise HTTPException(400, "Unknown provider")
-    return _settings_response(await svc.remove_key(db, provider))
+    return _settings_response(await svc.remove_key(db, user.id, provider), await used_today(db, user.id))
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +117,7 @@ def _ollama_installed() -> bool:
 
 
 @router.get("/ollama/status")
-async def ollama_status():
+async def ollama_status(user: CurrentUser = Depends(get_current_user)):
     _require_desktop()
     recommended = default_model("ollama")
     status = {
@@ -138,7 +148,7 @@ class PullRequest(BaseModel):
 
 
 @router.post("/ollama/pull")
-async def ollama_pull(data: PullRequest):
+async def ollama_pull(data: PullRequest, user: CurrentUser = Depends(get_current_user)):
     """Download a model. Streams Ollama's progress as NDJSON lines:
     {"status": "...", "total": bytes, "completed": bytes} ... {"status": "success"}"""
     _require_desktop()

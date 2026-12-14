@@ -2,7 +2,31 @@ import axios from 'axios';
 
 // Dev: empty → Vite proxies /api to localhost:8000.
 // Prod: set VITE_API_URL to the backend origin, e.g. https://lexis-api.onrender.com
-const api = axios.create({ baseURL: `${import.meta.env.VITE_API_URL ?? ''}/api` });
+const API_ORIGIN = import.meta.env.VITE_API_URL ?? '';
+const api = axios.create({ baseURL: `${API_ORIGIN}/api` });
+
+// --- Auth token (web mode) ---
+const TOKEN_KEY = 'lexis-token';
+export const getToken = () => localStorage.getItem(TOKEN_KEY);
+export const setToken = (t: string) => localStorage.setItem(TOKEN_KEY, t);
+/** Clear the session; AuthGate listens for this event and shows the login screen. */
+export const logout = () => {
+  localStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new Event('lexis:logout'));
+};
+const authHeaders = (): Record<string, string> => {
+  const t = getToken();
+  return t ? { Authorization: `Bearer ${t}` } : {};
+};
+
+api.interceptors.request.use((config) => {
+  Object.assign(config.headers, authHeaders());
+  return config;
+});
+api.interceptors.response.use(undefined, (error) => {
+  if (error?.response?.status === 401 && getToken()) logout();
+  return Promise.reject(error);
+});
 
 // --- Types ---
 export interface ConnectionConfig {
@@ -18,7 +42,8 @@ export interface Connection {
   id: number;
   name: string;
   db_type: 'postgresql' | 'mysql' | 'mongodb' | 'oracle';
-  config: ConnectionConfig;
+  config: ConnectionConfig; // password never sent back; URI password shown as ****
+  has_password?: boolean;
   created_at: string;
   last_used?: string;
 }
@@ -125,6 +150,7 @@ export interface AISettings {
   own_key_provider: OwnKeyProvider;
   models: Record<AIProvider, string>;
   saved_keys: Record<OwnKeyProvider, string | null>; // "…abcd" or null
+  cloud_usage: { used: number; limit: number }; // limit 0 = unlimited
   options: { cloud_available: boolean; local_allowed: boolean };
   providers: Record<AIProvider, { label: string; models: string[]; default_model: string; key_hint: string }>;
 }
@@ -158,9 +184,9 @@ export const getOllamaStatus = () => api.get<OllamaStatus>('/ai/ollama/status').
 
 /** Download an Ollama model; calls onProgress for each progress line. Resolves when done. */
 export async function pullOllamaModel(model: string, onProgress: (p: OllamaPullProgress) => void): Promise<void> {
-  const res = await fetch(`${import.meta.env.VITE_API_URL ?? ''}/api/ai/ollama/pull`, {
+  const res = await fetch(`${API_ORIGIN}/api/ai/ollama/pull`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ model }),
   });
   if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
@@ -187,3 +213,13 @@ export const errorMessage = (e: unknown): string => {
   const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
   return detail || (e instanceof Error ? e.message : 'Something went wrong');
 };
+
+// --- Auth ---
+export type AppMode = 'desktop' | 'web';
+export interface AuthUser { id: number; email: string }
+export interface AuthSession { token: string; user: AuthUser }
+
+export const getStatus = () => api.get<{ status: string; app_mode: AppMode }>('/status').then(r => r.data);
+export const login = (email: string, password: string) => api.post<AuthSession>('/auth/login', { email, password }).then(r => r.data);
+export const register = (email: string, password: string) => api.post<AuthSession>('/auth/register', { email, password }).then(r => r.data);
+export const getMe = () => api.get<AuthUser>('/auth/me').then(r => r.data);

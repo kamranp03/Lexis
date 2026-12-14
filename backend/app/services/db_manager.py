@@ -3,6 +3,7 @@ import json
 from typing import Any
 
 from app.models.connection import ConnectionConfig
+from app.services.host_guard import check_connection_allowed
 
 
 def detect_available_drivers() -> dict[str, bool]:
@@ -62,6 +63,7 @@ def build_connection_params(db_type: str, config: ConnectionConfig) -> dict[str,
 def test_connection(db_type: str, config: ConnectionConfig) -> tuple[bool, str]:
     """Test a database connection. Returns (success, message)."""
     try:
+        check_connection_allowed(db_type, config)
         params = build_connection_params(db_type, config)
 
         if db_type == "postgresql":
@@ -107,6 +109,7 @@ def test_connection(db_type: str, config: ConnectionConfig) -> tuple[bool, str]:
 
 def get_connection(db_type: str, config: ConnectionConfig):
     """Create and return a database connection."""
+    check_connection_allowed(db_type, config)
     params = build_connection_params(db_type, config)
 
     if db_type == "postgresql":

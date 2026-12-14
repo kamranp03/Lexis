@@ -8,6 +8,7 @@ import { EngineTile } from '../../components/brand/EngineTile';
 type Tab = 'form' | 'uri';
 
 export function ConnectionModal() {
+  const appMode = useAppStore((s) => s.appMode);
   const { showConnectionModal, setShowConnectionModal, setConnections, editingConnection, setEditingConnection, setActiveConnection, connections } = useAppStore();
   const isEdit = !!editingConnection;
 
@@ -34,7 +35,7 @@ export function ConnectionModal() {
     if (cfg.uri) { setUri(cfg.uri); setTab('uri'); }
     else {
       setHost(cfg.host || 'localhost'); setPort(String(cfg.port || ENGINES[editingConnection.db_type]?.port || ''));
-      setUsername(cfg.username || ''); setPassword(cfg.password || ''); setDatabase(cfg.database || ''); setTab('form');
+      setUsername(cfg.username || ''); setPassword(''); setDatabase(cfg.database || ''); setTab('form');
     }
   }, [editingConnection]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -141,7 +142,7 @@ export function ConnectionModal() {
                 <div className="col-span-4"><label className="label">Host</label><input className="field" value={host} onChange={(e) => setHost(e.target.value)} /></div>
                 <div className="col-span-2"><label className="label">Port</label><input className="field tnum" value={port} onChange={(e) => setPort(e.target.value)} /></div>
                 <div className="col-span-3"><label className="label">Username</label><input className="field" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" /></div>
-                <div className="col-span-3"><label className="label">Password</label><input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></div>
+                <div className="col-span-3"><label className="label">Password</label><input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" placeholder={isEdit && editingConnection?.has_password ? 'Saved — leave empty to keep' : ''} /></div>
                 <div className="col-span-6"><label className="label">Database</label><input className="field" value={database} onChange={(e) => setDatabase(e.target.value)} placeholder={dbType === 'oracle' ? 'Service name' : 'Database name'} /></div>
               </div>
             ) : (
@@ -151,6 +152,9 @@ export function ConnectionModal() {
               </div>
             )}
 
+            {appMode === 'web' && (
+              <p className="text-[12px] text-ink-muted">The web version connects to databases on the internet (Neon, Supabase, MongoDB Atlas, AWS RDS…). For local databases, use the desktop app.</p>
+            )}
             {error && <p className="rounded-[8px] border border-neg/20 bg-neg-bg px-3 py-2 text-[12.5px] text-neg">{error}</p>}
           </div>
 

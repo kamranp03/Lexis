@@ -61,6 +61,7 @@ class LLMConfig:
     provider: str   # groq | openai | claude | ollama
     model: str
     api_key: str = ""
+    is_cloud: bool = False  # Lexis Cloud AI (counts against the daily limit)
 
 
 @dataclass
@@ -144,14 +145,14 @@ def build_llm(cfg: LLMConfig, temperature: float = 0.6) -> ChatLLM:
 
 
 def cloud_config() -> LLMConfig:
-    """Lexis Cloud AI: our server's Groq key.
-    TODO(Phase 2.5): daily per-user limit. TODO(Phase 3.4): desktop calls the web backend instead."""
+    """Lexis Cloud AI: our server's Groq key (daily limit: services/usage.py).
+    TODO(Phase 3.4): desktop calls the web backend instead."""
     if not settings.GROQ_API_KEY:
         raise AIConfigError(
             "Lexis Cloud AI is not available on this server. "
             "Open AI Settings and choose Private Local AI or add your own API key."
         )
-    return LLMConfig(provider="groq", model=default_model("groq"), api_key=settings.GROQ_API_KEY)
+    return LLMConfig(provider="groq", model=default_model("groq"), api_key=settings.GROQ_API_KEY, is_cloud=True)
 
 
 def friendly_error(e: Exception) -> str:
