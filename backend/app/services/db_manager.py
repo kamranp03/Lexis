@@ -147,11 +147,34 @@ def get_connection(db_type: str, config: ConnectionConfig):
 def _parse_mysql_uri(uri: str) -> dict:
     """Parse a MySQL URI into pymysql connect kwargs."""
     from urllib.parse import urlparse
+    from urllib.parse import parse_qsl, unquote
+
     p = urlparse(uri)
-    return {
+    params = {
         "host": p.hostname or "localhost",
         "port": p.port or 3306,
-        "user": p.username or "root",
-        "password": p.password or "",
-        "database": p.path.lstrip("/") or "",
+        "user": unquote(p.username or "root"),
+        "password": unquote(p.password or ""),
+        "database": unquote(p.path.lstrip("/")) or "",
     }
+    ssl = _mysql_ssl({k.lower(): v.lower() for k, v in parse_qsl(p.query)})
+    if ssl is not None:
+        params["ssl"] = ssl
+    return params
+
+
+def _mysql_ssl(query: dict) -> dict | None:
+    """TLS options from the URI query. Cloud MySQL (PlanetScale, Aiven, TiDB...) requires TLS.
+    - verify: ssl-mode=VERIFY_CA/VERIFY_IDENTITY, sslaccept=strict, ssl=true → check the certificate
+    - encrypt only: ssl-mode=REQUIRED / sslmode=require"""
+    import ssl as _ssl
+
+    import certifi
+
+    mode = query.get("ssl-mode") or query.get("sslmode") or ""
+    if mode in ("verify_ca", "verify_identity", "verify-ca", "verify-full") \
+            or query.get("sslaccept") == "strict" or query.get("ssl") in ("true", "1"):
+        return {"ca": certifi.where()}
+    if mode in ("required", "require"):
+        return {"check_hostname": False, "verify_mode": _ssl.CERT_NONE}
+    return None

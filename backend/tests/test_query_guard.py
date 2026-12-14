@@ -36,3 +36,13 @@ def test_mongo():
     assert check_dangerous("mongodb", json.dumps({"collection": "u", "method": "deleteMany", "filter": {"a": 1}})) is None
     assert check_dangerous("mongodb", json.dumps({"collection": "u", "method": "find"})) is None
     assert check_dangerous("mongodb", "not json") is None
+
+
+def test_mysql_uri_parsing_and_tls():
+    from app.services.db_manager import _parse_mysql_uri
+
+    p = _parse_mysql_uri("mysql://u:p%40ss@aws.connect.psdb.cloud/my%20db?sslaccept=strict")
+    assert (p["user"], p["password"], p["database"]) == ("u", "p@ss", "my db")
+    assert "ca" in p["ssl"]                                   # verified TLS
+    assert _parse_mysql_uri("mysql://u:p@h/d?ssl-mode=REQUIRED")["ssl"]["check_hostname"] is False
+    assert "ssl" not in _parse_mysql_uri("mysql://u:p@localhost/d")
