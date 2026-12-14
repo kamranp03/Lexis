@@ -53,9 +53,28 @@ def create_token(user_id: int) -> str:
 def _user_id_from_token(token: str) -> int:
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[_ALGO])
+        if "typ" in payload:  # a short-lived ticket (e.g. Cloud AI), not a login token
+            raise ValueError("not a login token")
         return int(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(401, "Session expired. Please log in again.")
+
+
+def create_ticket(user_id: int, typ: str, minutes: int) -> str:
+    """Short-lived signed ticket for one purpose; never accepted as a login token."""
+    now = datetime.now(timezone.utc)
+    payload = {"sub": str(user_id), "typ": typ, "iat": now, "exp": now + timedelta(minutes=minutes)}
+    return jwt.encode(payload, settings.JWT_SECRET, algorithm=_ALGO)
+
+
+def check_ticket(ticket: str, user_id: int, typ: str) -> None:
+    try:
+        payload = jwt.decode(ticket, settings.JWT_SECRET, algorithms=[_ALGO])
+        ok = payload.get("typ") == typ and int(payload["sub"]) == user_id
+    except (jwt.PyJWTError, KeyError, ValueError):
+        ok = False
+    if not ok:
+        raise HTTPException(401, "Cloud AI ticket expired. Ask your question again.")
 
 
 # --- dependency ------------------------------------------------------------

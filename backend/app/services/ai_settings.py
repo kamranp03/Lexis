@@ -1,11 +1,13 @@
 """Load/save AI settings and turn them into an LLMConfig."""
 import json
+from dataclasses import replace
 from typing import Literal, Optional
 
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai import lexis_cloud
 from app.ai.providers import (
     OWN_KEY_PROVIDERS, AIConfigError, LLMConfig, cloud_config, default_model,
 )
@@ -14,6 +16,10 @@ from app.models.ai_settings import AISettingsORM
 from app.services.usage import consume_cloud_request
 
 Mode = Literal["cloud", "local", "own_key"]
+
+# Desktop: the user's Lexis web account (for Cloud AI), stored with the API keys (encrypted)
+CLOUD_TOKEN = "lexis_cloud"
+CLOUD_EMAIL = "lexis_cloud_email"
 
 
 class AISettingsUpdate(BaseModel):
@@ -57,7 +63,15 @@ def config_for(row: AISettingsORM, update: Optional[AISettingsUpdate] = None) ->
     own = (update.own_key_provider if update and update.own_key_provider else row.own_key_provider)
 
     if mode == "cloud":
-        return cloud_config()
+        if settings.is_web:
+            return cloud_config()
+        token = keys_of(row).get(CLOUD_TOKEN)
+        if not token:
+            raise AIConfigError(
+                "Sign in to your Lexis account in AI Settings to use Lexis Cloud AI, "
+                "or choose Private Local AI or your own API key."
+            )
+        return LLMConfig(provider="lexis_cloud", model="lexis-cloud", api_key=token, is_cloud=True)
 
     provider = _provider_for(mode, own)
     models = models_of(row)
@@ -113,9 +127,32 @@ async def remove_key(db: AsyncSession, user_id: int, provider: str) -> AISetting
     return row
 
 
-async def current_llm_config(db: AsyncSession, user_id: int) -> LLMConfig:
-    """The user's chosen AI. Cloud AI requests are counted against the daily limit here."""
-    cfg = config_for(await load(db, user_id))
-    if cfg.is_cloud:
+async def start_request(db: AsyncSession, user_id: int, cfg: LLMConfig) -> LLMConfig:
+    """Call once per user question. Cloud AI counts it against the daily limit
+    (desktop: on the web server, which returns a ticket for the question's model calls)."""
+    if not cfg.is_cloud:
+        return cfg
+    if settings.is_web:
         await consume_cloud_request(db, user_id)
-    return cfg
+        return cfg
+    return replace(cfg, ticket=await lexis_cloud.start(cfg.api_key))
+
+
+async def current_llm_config(db: AsyncSession, user_id: int) -> LLMConfig:
+    """The user's chosen AI, ready for one question."""
+    return await start_request(db, user_id, config_for(await load(db, user_id)))
+
+
+async def set_cloud_account(db: AsyncSession, user_id: int, token: Optional[str], email: str = "") -> AISettingsORM:
+    """Desktop: save (or with token=None remove) the Lexis account used for Cloud AI."""
+    row = await load(db, user_id)
+    keys = keys_of(row)
+    if token:
+        keys[CLOUD_TOKEN], keys[CLOUD_EMAIL] = token, email
+        row.mode = "cloud"
+    else:
+        keys.pop(CLOUD_TOKEN, None)
+        keys.pop(CLOUD_EMAIL, None)
+    row.api_keys = json.dumps(keys)
+    await db.commit()
+    return row

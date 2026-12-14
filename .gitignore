@@ -16,3 +16,11 @@ backend/data/
 backend/.env
 .secret_key
 .neon
+
+# Desktop build output
+backend/build/
+backend/dist/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/icons/

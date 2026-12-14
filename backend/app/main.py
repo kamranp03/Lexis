@@ -1,13 +1,15 @@
+import hmac
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
 from app.database import init_db
-from app.routers import ai, ai_settings, auth, connections, history, query, schema
+from app.routers import ai, ai_settings, auth, cloud_ai, connections, history, query, schema, system
 from app.services.rate_limit import limiter
 
 
@@ -23,6 +25,22 @@ app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+
+@app.middleware("http")
+async def require_desktop_token(request: Request, call_next):
+    """Desktop app: the local API only answers the Lexis window (token from the app shell)."""
+    if (
+        settings.DESKTOP_TOKEN
+        and request.method != "OPTIONS"
+        and request.url.path.startswith("/api/")
+        and request.url.path != "/api/health"
+        and not hmac.compare_digest(request.headers.get("x-lexis-token", ""), settings.DESKTOP_TOKEN)
+    ):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
+    return await call_next(request)
+
+
+# Added last = outermost, so CORS headers are also set on the 403 above.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -38,6 +56,8 @@ app.include_router(history.router)
 app.include_router(schema.router)
 app.include_router(ai.router)
 app.include_router(ai_settings.router)
+app.include_router(cloud_ai.router)
+app.include_router(system.router)
 
 
 @app.get("/api/health")

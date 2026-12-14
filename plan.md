@@ -70,16 +70,18 @@ One switch that decides which AI model answers. Works on the current local setup
 
 ---
 
-## Phase 3 — Desktop app (local databases)
+## Phase 3 — Desktop app (local databases) 🟡 code done, first CI build pending
 
 | # | Task | Where |
 |---|---|---|
-| 3.1 | Package backend as one executable with PyInstaller. Starts on `127.0.0.1` + a free port given by the app | `backend/`, `lexis.spec` |
-| 3.2 | Tauri shell: loads built React app, starts backend as a sidecar on launch, stops it on exit | `desktop/` (new) |
-| 3.3 | `APP_MODE=desktop`: SQLite + data in user app-data folder (`%APPDATA%/Lexis`, `~/Library/Application Support/Lexis`); encryption key stored in OS keychain | `config.py` |
-| 3.4 | Login with the same web account (only needed for Cloud AI). Desktop calls the **web backend's** Cloud AI endpoint with the user's token — our AI key never ships in the app | `ai/providers.py` (`cloud` provider) |
-| 3.5 | Ollama one-click setup: if Ollama missing → download official installer and launch it; then pull model with progress (from 1.6). If RAM < 8 GB → offer the 3B model | frontend + `routers/ai.py` |
-| 3.6 | First launch default = Lexis Cloud AI if logged in; otherwise ask the user to pick one of the 3 options | frontend |
+| 3.1 🟡 | Backend as one folder + executable (PyInstaller, folder build = fast start). Listens on `127.0.0.1` + port from the app; exits when the app closes its stdin. Builds here (72 MB) but **this PC's Smart App Control blocks running it** → the CI build starts it and smoke-tests it (health, token, DB drivers) | `backend/desktop_main.py`, `backend/lexis-backend.spec` |
+| 3.2 🟡 | Tauri v2 shell: picks a free port, starts the backend with a random token (every API call must send it), injects `window.__LEXIS__ = {apiUrl, token}`, kills the backend on exit. Not compiled yet (no Rust here) → built by GitHub Actions | `desktop/`, `.github/workflows/desktop.yml` |
+| 3.3 ✅ | Packaged app: data in `%APPDATA%/Lexis` / `~/Library/Application Support/Lexis`; encryption key in the OS keychain (moved from the old key file; refuses to make a new key if existing data can't be decrypted). Tested with Windows Credential Manager | `config.py`, `services/crypto.py` |
+| 3.4 ✅ | Desktop Cloud AI = sign in with the web account (AI Settings). Per question the desktop calls web `/api/cloud-ai/start` (counts 1, returns a 10-min ticket) then `/api/cloud-ai/chat` per model call. Our AI key never ships. Tickets can't be used as login tokens (tested). Login token expires after 7 days → sign in again | `routers/cloud_ai.py`, `ai/lexis_cloud.py` |
+| 3.5 ✅ | Ollama one-click: Windows downloads + runs the official installer (~2 GB) with progress, then polls until Ollama runs; macOS/Linux open the download page. Under 8 GB RAM → 3B model | `routers/ai_settings.py`, `AISettingsView.tsx` |
+| 3.6 ✅ | First launch: if not signed in to Cloud AI, the app opens AI Settings with a welcome note until the user saves a choice | `App.tsx`, `AISettingsView.tsx` |
+
+**How to build:** GitHub → Actions → "Desktop app" → Run workflow (or push a tag `v0.1.0`). Download the installers from the run's artifacts.
 
 **Done when:** on a clean Windows PC, the installer runs, Lexis connects to a local Postgres/Mongo, and all 3 AI options work.
 

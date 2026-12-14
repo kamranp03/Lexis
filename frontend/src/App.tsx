@@ -10,7 +10,8 @@ import { ConsoleView } from './views/ConsoleView';
 import { HistoryView } from './views/HistoryView';
 import { AISettingsView } from './views/AISettingsView';
 import { useAppStore } from './stores/appStore';
-import { getConnections, getTables, getHistory } from './api/client';
+import { getConnections, getTables, getHistory, getAISettings, DESKTOP } from './api/client';
+import { AI_CHOSEN_KEY } from './views/AISettingsView';
 
 function App() {
   const view = useAppStore((s) => s.view);
@@ -29,6 +30,15 @@ function App() {
       const savedId = localStorage.getItem('dbpro-active-conn');
       const found = savedId ? list.find((c) => c.id === Number(savedId)) : undefined;
       if (found) setActiveConnection(found);
+    }).catch(console.error);
+  }, []);
+
+  // Desktop first launch: Cloud AI needs a sign-in, so ask the user to pick an AI option.
+  useEffect(() => {
+    if (!DESKTOP || localStorage.getItem(AI_CHOSEN_KEY)) return;
+    getAISettings().then((s) => {
+      if (s.mode === 'cloud' && s.cloud_account) localStorage.setItem(AI_CHOSEN_KEY, '1');
+      else useAppStore.getState().setView('ai');
     }).catch(console.error);
   }, []);
 

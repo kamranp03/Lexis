@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window only needs core features; all app logic runs in the local backend.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

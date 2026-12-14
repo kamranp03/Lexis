@@ -1,8 +1,17 @@
 import axios from 'axios';
 
+declare global {
+  // Desktop app: the app shell injects the local backend's address + access token.
+  interface Window { __LEXIS__?: { apiUrl: string; token: string } }
+}
+export const DESKTOP = window.__LEXIS__;
+
 // Dev: empty → Vite proxies /api to localhost:8000.
-// Prod: set VITE_API_URL to the backend origin, e.g. https://lexis-api.onrender.com
-const API_ORIGIN = import.meta.env.VITE_API_URL ?? '';
+// Web prod: set VITE_API_URL to the backend origin, e.g. https://lexis-api.onrender.com
+const API_ORIGIN = DESKTOP?.apiUrl ?? import.meta.env.VITE_API_URL ?? '';
+
+// Website (account sign-up from the desktop app)
+export const LEXIS_WEB_URL = import.meta.env.VITE_LEXIS_WEB_URL || 'https://lexis-seven-red.vercel.app';
 const api = axios.create({ baseURL: `${API_ORIGIN}/api` });
 
 // --- Auth token (web mode) ---
@@ -15,8 +24,11 @@ export const logout = () => {
   window.dispatchEvent(new Event('lexis:logout'));
 };
 const authHeaders = (): Record<string, string> => {
+  const h: Record<string, string> = {};
   const t = getToken();
-  return t ? { Authorization: `Bearer ${t}` } : {};
+  if (t) h.Authorization = `Bearer ${t}`;
+  if (DESKTOP) h['X-Lexis-Token'] = DESKTOP.token;
+  return h;
 };
 
 api.interceptors.request.use((config) => {
@@ -150,8 +162,10 @@ export interface AISettings {
   own_key_provider: OwnKeyProvider;
   models: Record<AIProvider, string>;
   saved_keys: Record<OwnKeyProvider, string | null>; // "…abcd" or null
-  cloud_usage: { used: number; limit: number }; // limit 0 = unlimited
-  options: { cloud_available: boolean; local_allowed: boolean };
+  // limit 0 = unlimited; null = unknown (desktop: not signed in or web server unreachable)
+  cloud_usage: { used: number | null; limit: number | null };
+  cloud_account: { email: string } | null; // desktop: Lexis account used for Cloud AI
+  options: { cloud_available: boolean; cloud_needs_login: boolean; local_allowed: boolean };
   providers: Record<AIProvider, { label: string; models: string[]; default_model: string; key_hint: string }>;
 }
 
@@ -171,25 +185,48 @@ export interface OllamaStatus {
   models: string[];
   recommended_model: string;
   has_recommended: boolean;
+  ram_gb: number | null;
   download_url: string;
+  can_auto_install: boolean; // Windows: we download + run the official installer
 }
 
 export interface OllamaPullProgress { status?: string; total?: number; completed?: number; error?: string }
+export type OllamaInstallProgress = OllamaPullProgress;
 
 export const getAISettings = () => api.get<AISettings>('/ai/settings').then(r => r.data);
 export const updateAISettings = (data: AISettingsUpdate) => api.put<AISettings>('/ai/settings', data).then(r => r.data);
 export const testAISettings = (data: AISettingsUpdate) => api.post<AITestResult>('/ai/settings/test', data).then(r => r.data);
 export const deleteAIKey = (provider: OwnKeyProvider) => api.delete<AISettings>(`/ai/settings/keys/${provider}`).then(r => r.data);
 export const getOllamaStatus = () => api.get<OllamaStatus>('/ai/ollama/status').then(r => r.data);
+export const cloudLogin = (email: string, password: string) =>
+  api.post<AISettings>('/ai/cloud/login', { email, password }).then(r => r.data);
+export const cloudLogout = () => api.post<AISettings>('/ai/cloud/logout').then(r => r.data);
+
+/** Open a link in the system browser (the desktop window can't open new windows). */
+export const openExternal = (url: string) => {
+  if (DESKTOP) api.post('/system/open-url', { url }).catch(() => undefined);
+  else window.open(url, '_blank', 'noopener');
+};
 
 /** Download an Ollama model; calls onProgress for each progress line. Resolves when done. */
-export async function pullOllamaModel(model: string, onProgress: (p: OllamaPullProgress) => void): Promise<void> {
-  const res = await fetch(`${API_ORIGIN}/api/ai/ollama/pull`, {
+export const pullOllamaModel = (model: string, onProgress: (p: OllamaPullProgress) => void) =>
+  streamProgress('/api/ai/ollama/pull', { model }, onProgress);
+
+/** Windows: download and run the official Ollama installer. Resolves once the installer started. */
+export const installOllama = (onProgress: (p: OllamaInstallProgress) => void) =>
+  streamProgress('/api/ai/ollama/install', {}, onProgress);
+
+/** POST and read an NDJSON progress stream; throws on an {"error"} line. */
+async function streamProgress(path: string, body: object, onProgress: (p: OllamaPullProgress) => void): Promise<void> {
+  const res = await fetch(`${API_ORIGIN}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({ model }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+  if (!res.ok || !res.body) {
+    const detail = await res.json().then((d) => d?.detail).catch(() => null);
+    throw new Error(detail || `Download failed (${res.status})`);
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';

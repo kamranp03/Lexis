@@ -160,3 +160,42 @@ def test_cloud_ai_daily_limit(client, make_user, monkeypatch):
     s = client.get("/api/ai/settings", headers=h).json()
     assert s["cloud_usage"] == {"used": 2, "limit": 2}
     assert client.get("/api/ai/settings", headers=other).json()["cloud_usage"]["used"] == 0
+
+
+# --- Cloud AI for the desktop app -------------------------------------------
+@pytest.fixture
+def cloud(monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "server-key")
+    monkeypatch.setattr(settings, "CLOUD_AI_DAILY_LIMIT", 2)
+
+    class Fake:
+        def invoke(self, messages):
+            return LLMResponse(content="reply:" + messages[-1]["content"])
+    monkeypatch.setattr("app.routers.cloud_ai.build_llm", lambda cfg, temperature=0.6: Fake())
+
+
+def test_desktop_cloud_ai_flow(client, make_user, cloud):
+    h, other = make_user(), make_user()
+    start = client.post("/api/cloud-ai/start", headers=h).json()
+    assert start["used"] == 1 and start["limit"] == 2
+    ticket = start["ticket"]
+
+    chat = lambda headers, t: client.post("/api/cloud-ai/chat", headers=headers, json={  # noqa: E731
+        "ticket": t, "messages": [{"role": "user", "content": "hi"}]})
+    # Several model calls per question, one count
+    assert chat(h, ticket).json() == {"content": "reply:hi"}
+    assert chat(h, ticket).status_code == 200
+    assert client.get("/api/cloud-ai/usage", headers=h).json() == {"used": 1, "limit": 2}
+
+    assert chat(other, ticket).status_code == 401           # someone else's ticket
+    login_token = h["Authorization"].split()[1]
+    assert chat(h, login_token).status_code == 401          # a login token is not a ticket
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {ticket}"}).status_code == 401  # nor the reverse
+
+    assert client.post("/api/cloud-ai/start", headers=h).status_code == 200
+    third = client.post("/api/cloud-ai/start", headers=h)
+    assert third.status_code == 400 and "2 free Lexis Cloud AI requests" in third.json()["detail"]
+
+
+def test_desktop_cloud_ai_requires_login(client):
+    assert client.post("/api/cloud-ai/start").status_code == 401

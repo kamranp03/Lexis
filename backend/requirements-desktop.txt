@@ -1,0 +1,4 @@
+# Desktop app build: backend deps + OS keychain + packager
+-r requirements.txt
+keyring==25.7.0
+pyinstaller==6.22.3

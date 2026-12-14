@@ -6,7 +6,8 @@ import { Landing } from './landing/Landing.tsx'
 import { AuthGate } from './components/auth/AuthGate.tsx'
 
 // Two surfaces, one bundle: the marketing page at "/", the workspace at "/app".
-const isApp = window.location.pathname.startsWith('/app')
+// The desktop app (window.__LEXIS__ set by the app shell) always opens the workspace.
+const isApp = window.location.pathname.startsWith('/app') || !!window.__LEXIS__
 if (!isApp) document.documentElement.classList.remove('dark')
 
 createRoot(document.getElementById('root')!).render(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   getAISettings, updateAISettings, testAISettings, deleteAIKey, getOllamaStatus, pullOllamaModel, errorMessage,
+  cloudLogin, cloudLogout, installOllama, openExternal, LEXIS_WEB_URL,
   type AISettings, type AIMode, type AIProvider, type OwnKeyProvider, type AITestResult, type OllamaStatus,
 } from '../api/client';
 
@@ -19,6 +20,12 @@ const providerFor = (mode: AIMode, own: OwnKeyProvider): AIProvider | null =>
 
 const formatBytes = (n?: number) => (n ? `${(n / 1e9).toFixed(2)} GB` : '');
 
+/** Desktop: set once the user picked an AI option (first-launch prompt). */
+export const AI_CHOSEN_KEY = 'lexis-ai-chosen';
+const markChosen = () => localStorage.setItem(AI_CHOSEN_KEY, '1');
+
+const MODEL_SIZES: Record<string, string> = { 'qwen2.5-coder:7b': 'about 4.7 GB', 'qwen2.5-coder:3b': 'about 1.9 GB' };
+
 export function AISettingsView() {
   const [settings, setSettings] = useState<AISettings | null>(null);
   const [mode, setMode] = useState<AIMode>('cloud');
@@ -28,6 +35,7 @@ export function AISettingsView() {
   const [busy, setBusy] = useState<'save' | 'test' | null>(null);
   const [test, setTest] = useState<AITestResult | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [firstRun] = useState(() => !localStorage.getItem(AI_CHOSEN_KEY));
 
   const load = useCallback((s: AISettings) => {
     setSettings(s);
@@ -70,7 +78,7 @@ export function AISettingsView() {
 
   const save = async () => {
     setBusy('save'); setNotice(null);
-    try { load(await updateAISettings(payload)); setNotice({ ok: true, text: 'Saved. All AI features now use this option.' }); }
+    try { load(await updateAISettings(payload)); markChosen(); setNotice({ ok: true, text: 'Saved. All AI features now use this option.' }); }
     catch (e) { setNotice({ ok: false, text: errorMessage(e) }); }
     setBusy(null);
   };
@@ -85,6 +93,11 @@ export function AISettingsView() {
       <div className="mx-auto max-w-[720px] px-8 py-8">
         <h1 className="font-display text-[22px] font-medium tracking-[-0.02em] text-ink">AI settings</h1>
         <p className="mt-1 text-[13px] text-ink-muted">Choose how Lexis's AI works. Active now: <span className="text-ink-2">{MODES.find((m) => m.id === settings.mode)?.title}</span></p>
+        {firstRun && settings.options.local_allowed && (
+          <div className="card mt-4 p-4 text-[13px] text-ink-2">
+            <b>Welcome to Lexis!</b> Pick how the AI should work. You can change it any time here.
+          </div>
+        )}
 
         {/* 1. Mode */}
         <div className="mt-6 flex flex-col gap-2">
@@ -98,8 +111,8 @@ export function AISettingsView() {
                   <div className="text-[12.5px] text-ink-muted">
                     {disabled ? 'Available in the desktop app.' : m.desc}
                     {m.id === 'cloud' && !settings.options.cloud_available && ' (Not available on this server.)'}
-                    {m.id === 'cloud' && settings.options.cloud_available && settings.cloud_usage.limit > 0 &&
-                      ` Used today: ${settings.cloud_usage.used} of ${settings.cloud_usage.limit}.`}
+                    {m.id === 'cloud' && settings.options.cloud_available && !!settings.cloud_usage.limit &&
+                      settings.cloud_usage.used !== null && ` Used today: ${settings.cloud_usage.used} of ${settings.cloud_usage.limit}.`}
                   </div>
                 </div>
               </label>
@@ -108,6 +121,12 @@ export function AISettingsView() {
         </div>
 
         {/* 2. Details for the chosen mode */}
+        {mode === 'cloud' && settings.options.cloud_needs_login && (
+          <CloudAccount
+            account={settings.cloud_account}
+            onChange={(s) => { load(s); if (s.cloud_account) { markChosen(); setNotice({ ok: true, text: 'Signed in. Lexis Cloud AI is active.' }); } }}
+          />
+        )}
         {mode === 'local' && <OllamaSetup onReady={(m) => setModel(m)} />}
 
         {mode === 'own_key' && (
@@ -164,6 +183,35 @@ function OllamaSetup({ onReady }: { onReady: (model: string) => void }) {
   }, []);
   useEffect(refresh, [refresh]);
 
+  // After the installer starts, check every few seconds until Ollama is up.
+  const [installing, setInstalling] = useState(false);
+  useEffect(() => {
+    if (!installing) return;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      getOllamaStatus().then((s) => {
+        setStatus(s);
+        if (s.running || Date.now() - started > 5 * 60_000) setInstalling(false);
+      }).catch(() => undefined);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [installing]);
+
+  const install = async () => {
+    setError(null);
+    setProgress({ text: 'Downloading Ollama…', pct: null });
+    try {
+      await installOllama((p) => {
+        if (p.status === 'installing') { setProgress(null); setInstalling(true); return; }
+        const pct = p.total && p.completed ? Math.round((p.completed / p.total) * 100) : null;
+        setProgress({ text: `Downloading Ollama ${formatBytes(p.completed)}${p.total ? ` / ${formatBytes(p.total)}` : ''}`, pct });
+      });
+    } catch (e) {
+      setProgress(null);
+      setError(errorMessage(e));
+    }
+  };
+
   const download = async () => {
     if (!status) return;
     setError(null);
@@ -187,19 +235,24 @@ function OllamaSetup({ onReady }: { onReady: (model: string) => void }) {
   return (
     <div className="card mt-4 flex flex-col gap-3 p-4 text-[12.5px]">
       <Step done={status.installed} label="Ollama installed">
-        {!status.installed && (
-          <span>
-            <a className="text-accent underline" href={status.download_url} target="_blank" rel="noreferrer">Download Ollama</a>, install it, then
-            <button className="btn btn-ghost btn-sm ml-1" onClick={refresh}>Check again</button>
-          </span>
+        {!status.installed && !progress && !installing && (
+          status.can_auto_install ? (
+            <button className="btn btn-primary btn-sm" onClick={install}>Install Ollama (about 2 GB)</button>
+          ) : (
+            <span>
+              <button className="text-accent underline" onClick={() => openExternal(status.download_url)}>Download Ollama</button>, install it, then
+              <button className="btn btn-ghost btn-sm ml-1" onClick={refresh}>Check again</button>
+            </span>
+          )
         )}
+        {installing && !status.installed && <span className="text-ink-muted">Finish the Ollama installer window; Lexis continues by itself.</span>}
       </Step>
       <Step done={status.running} label={`Ollama running${status.version ? ` (v${status.version})` : ''}`}>
         {status.installed && !status.running && (
           <span>Open the Ollama app to start it, then <button className="btn btn-ghost btn-sm" onClick={refresh}>Check again</button></span>
         )}
       </Step>
-      <Step done={status.has_recommended} label={`AI model ${status.recommended_model} (about 4.7 GB)`}>
+      <Step done={status.has_recommended} label={`AI model ${status.recommended_model} (${MODEL_SIZES[status.recommended_model] ?? 'large download'})`}>
         {status.running && !status.has_recommended && !progress && (
           <button className="btn btn-primary btn-sm" onClick={download}>Download model</button>
         )}
@@ -213,10 +266,51 @@ function OllamaSetup({ onReady }: { onReady: (model: string) => void }) {
           <div className="mt-1 text-ink-muted">{progress.text}{progress.pct !== null ? ` · ${progress.pct}%` : ''}</div>
         </div>
       )}
+      {status.ram_gb !== null && status.ram_gb < 8 && (
+        <div className="text-ink-muted">This computer has {status.ram_gb} GB of memory, so Lexis uses the smaller model.</div>
+      )}
       {status.models.length > 0 && <div className="text-ink-muted">Models on this computer: {status.models.join(', ')}</div>}
       {status.has_recommended && <div className="text-green-600">✓ Ready. Click Test, then Save.</div>}
       {error && <div className="text-red-600">{error}</div>}
     </div>
+  );
+}
+
+function CloudAccount({ account, onChange }: { account: AISettings['cloud_account']; onChange: (s: AISettings) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const signIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try { onChange(await cloudLogin(email, password)); setPassword(''); }
+    catch (err) { setError(errorMessage(err)); }
+    setBusy(false);
+  };
+
+  if (account) {
+    return (
+      <div className="card mt-4 flex items-center gap-2 p-4 text-[12.5px]">
+        <span className="text-green-600">✓</span>
+        <span className="text-ink">Signed in as {account.email}</span>
+        <button className="btn btn-ghost btn-sm ml-auto" onClick={async () => onChange(await cloudLogout())}>Sign out</button>
+      </div>
+    );
+  }
+  return (
+    <form className="card mt-4 flex flex-col gap-3 p-4 text-[12.5px]" onSubmit={signIn}>
+      <div className="text-ink-muted">Sign in with your Lexis account to use Cloud AI (free daily requests).</div>
+      <input className="field" type="email" placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+      <input className="field" type="password" placeholder="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+      <div className="flex items-center gap-2">
+        <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <span className="text-ink-muted">No account?</span>
+        <button type="button" className="text-accent underline" onClick={() => openExternal(`${LEXIS_WEB_URL}/app`)}>Create one on the website</button>
+      </div>
+      {error && <div className="text-red-600">{error}</div>}
+    </form>
   );
 }
 

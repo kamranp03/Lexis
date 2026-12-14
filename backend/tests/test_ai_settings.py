@@ -119,6 +119,7 @@ def test_claude_adapter_request_shape(monkeypatch):
 
 def test_ollama_status_when_not_running(client, monkeypatch):
     monkeypatch.setattr(providers.settings, "OLLAMA_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr("app.services.system_info.total_ram_gb", lambda: 16.0)
     s = client.get("/api/ai/ollama/status").json()
     assert s["running"] is False
     assert s["recommended_model"] == "qwen2.5-coder:7b"

@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -5,6 +7,20 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# True inside the packaged desktop app (PyInstaller build)
+FROZEN = getattr(sys, "frozen", False)
+
+
+def user_data_dir() -> Path:
+    """Per-user app data folder: %APPDATA%/Lexis, ~/Library/Application Support/Lexis, ~/.local/share/Lexis."""
+    if sys.platform == "win32":
+        root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return root / "Lexis"
 
 
 class Settings(BaseSettings):
@@ -22,8 +38,21 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed frontend origins
     CORS_ORIGINS: str = "http://localhost:5173"
 
-    # Folder for local app data (SQLite DB, generated key file)
-    DATA_DIR: Path = BASE_DIR
+    # Folder for local app data (SQLite DB). Packaged app: the per-user app data folder.
+    DATA_DIR: Path = user_data_dir() if FROZEN else BASE_DIR
+
+    # Desktop: where the generated encryption key lives. "keychain" = OS keychain
+    # (Windows Credential Manager / macOS Keychain), "file" = DATA_DIR/.secret_key.
+    KEY_STORE: Literal["keychain", "file"] = "keychain" if FROZEN else "file"
+
+    # Desktop: random token set by the app shell; every API call must send it
+    # (X-Lexis-Token) so other programs / web pages can't use the local API.
+    DESKTOP_TOKEN: str = ""
+
+    # Desktop: web backend that serves Lexis Cloud AI (our AI key never ships in the app)
+    LEXIS_CLOUD_URL: str = "https://lexis-mhl7.onrender.com"
+    # Desktop: the website (sign-up page), one of the links the app may open
+    LEXIS_WEB_URL: str = "https://lexis-seven-red.vercel.app"
 
     # Empty → SQLite file inside DATA_DIR. Web: Postgres URL (e.g. from Neon)
     DATABASE_URL: str = ""

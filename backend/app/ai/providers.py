@@ -49,7 +49,18 @@ OWN_KEY_PROVIDERS = ("openai", "claude", "groq")
 
 
 def default_model(provider: str) -> str:
+    if provider == "ollama":
+        return recommended_ollama_model()
     return PROVIDERS[provider]["models"][0]
+
+
+def recommended_ollama_model() -> str:
+    """7B needs ~5 GB of free memory; on machines under 8 GB use the 3B model."""
+    from app.services.system_info import total_ram_gb
+
+    ram = total_ram_gb()
+    big, small = PROVIDERS["ollama"]["models"]
+    return small if ram is not None and ram < 8 else big
 
 
 class AIConfigError(Exception):
@@ -62,6 +73,7 @@ class LLMConfig:
     model: str
     api_key: str = ""
     is_cloud: bool = False  # Lexis Cloud AI (counts against the daily limit)
+    ticket: str = ""        # desktop Cloud AI: ticket for this question (ai/lexis_cloud.py)
 
 
 @dataclass
@@ -137,6 +149,9 @@ class ClaudeLLM:
 
 # ---------------------------------------------------------------------------
 def build_llm(cfg: LLMConfig, temperature: float = 0.6) -> ChatLLM:
+    if cfg.provider == "lexis_cloud":
+        from app.ai.lexis_cloud import LexisCloudLLM
+        return LexisCloudLLM(cfg, temperature)
     if cfg.provider == "claude":
         return ClaudeLLM(cfg)
     if cfg.provider in ("groq", "openai", "ollama"):
@@ -145,8 +160,8 @@ def build_llm(cfg: LLMConfig, temperature: float = 0.6) -> ChatLLM:
 
 
 def cloud_config() -> LLMConfig:
-    """Lexis Cloud AI: our server's Groq key (daily limit: services/usage.py).
-    TODO(Phase 3.4): desktop calls the web backend instead."""
+    """Lexis Cloud AI on the web server: our Groq key (daily limit: services/usage.py).
+    The desktop app uses the web server instead (ai/lexis_cloud.py)."""
     if not settings.GROQ_API_KEY:
         raise AIConfigError(
             "Lexis Cloud AI is not available on this server. "

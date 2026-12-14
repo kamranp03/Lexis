@@ -1,9 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { getMe, getStatus, getToken, type AppMode } from '../../api/client';
+import { DESKTOP, getMe, getStatus, getToken, type AppMode } from '../../api/client';
 import { useAppStore } from '../../stores/appStore';
 import { LoginView } from './LoginView';
 
 type State = 'loading' | 'ready' | 'login' | 'offline';
+
+/** Desktop: the local backend needs a few seconds to start; keep asking for up to a minute. */
+async function waitForStatus() {
+  const deadline = Date.now() + (DESKTOP ? 60_000 : 0);
+  for (;;) {
+    try { return await getStatus(); }
+    catch (e) {
+      if (Date.now() > deadline || (e as { response?: unknown })?.response) throw e;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
 
 /** Desktop: render the app directly. Web: require a valid login first. */
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -15,7 +27,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const { app_mode } = await getStatus();
+        const { app_mode } = await waitForStatus();
         if (cancelled) return;
         setMode(app_mode);
         if (app_mode === 'desktop') { setSession('desktop', null); setState('ready'); return; }
@@ -37,7 +49,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('lexis:logout', onLogout);
   }, [mode, setSession]);
 
-  if (state === 'loading') return <Centered>Loading…</Centered>;
+  if (state === 'loading') return <Centered>{DESKTOP ? 'Starting Lexis…' : 'Loading…'}</Centered>;
   if (state === 'offline') return <Centered>Can't reach the Lexis server. Check your connection and refresh.</Centered>;
   if (state === 'login') {
     return <LoginView onLoggedIn={(user) => {
