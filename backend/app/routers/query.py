@@ -1,6 +1,6 @@
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
@@ -12,13 +12,15 @@ from app.models.query import QueryRequest, QueryResult
 from app.services.query_executor import execute_query
 from app.services.query_guard import check_dangerous
 from app.services.history_service import add_history
+from app.services.rate_limit import limiter
 
 router = APIRouter(prefix="/api/query", tags=["query"])
 
 
 @router.post("/execute", response_model=QueryResult)
+@limiter.limit("120/minute")
 async def run_query(
-    data: QueryRequest, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+    request: Request, data: QueryRequest, db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
 ):
     conn = await get_owned_connection(db, data.connection_id, user)
 

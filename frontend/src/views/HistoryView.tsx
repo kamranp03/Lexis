@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Search, Star, Trash2, SquareTerminal, History as HistoryIcon } from 'lucide-react';
 import { useAppStore } from '../stores/appStore';
-import { toggleFavorite, deleteHistoryEntry, getHistory } from '../api/client';
+import { toggleFavorite, deleteHistoryEntry, getHistory, errorMessage } from '../api/client';
+import { toast } from '../stores/toastStore';
 import { timeAgo } from '../lib/engines';
 
 type Filter = 'all' | 'saved' | 'failed';
@@ -66,10 +67,10 @@ export function HistoryView() {
                   <span className="shrink-0 pt-0.5 text-[11.5px] text-ink-faint">{timeAgo(e.created_at)}</span>
                   <div className="flex shrink-0 items-center gap-0.5" onClick={(ev) => ev.stopPropagation()}>
                     <button className="icon-btn opacity-0 group-hover:opacity-100" title="Open in console" onClick={() => open(e.query_text)}><SquareTerminal size={13} /></button>
-                    <button className={`icon-btn ${e.is_favorite ? '' : 'opacity-0 group-hover:opacity-100'}`} title="Star" onClick={async () => { await toggleFavorite(e.id); refresh(); }}>
+                    <button className={`icon-btn ${e.is_favorite ? '' : 'opacity-0 group-hover:opacity-100'}`} title="Star" onClick={() => toggleFavorite(e.id).then(refresh).catch((err) => toast.error("Couldn't update the entry", errorMessage(err)))}>
                       <Star size={13} className={e.is_favorite ? 'fill-[#d99a14] text-[#d99a14]' : ''} />
                     </button>
-                    <button className="icon-btn opacity-0 hover:!text-neg group-hover:opacity-100" title="Delete" onClick={async () => { await deleteHistoryEntry(e.id); refresh(); }}><Trash2 size={13} /></button>
+                    <button className="icon-btn opacity-0 hover:!text-neg group-hover:opacity-100" title="Delete" onClick={() => deleteHistoryEntry(e.id).then(refresh).catch((err) => toast.error("Couldn't delete the entry", errorMessage(err)))}><Trash2 size={13} /></button>
                   </div>
                 </li>
               ))}

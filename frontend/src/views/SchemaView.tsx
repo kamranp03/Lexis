@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Minus, Maximize2, LayoutGrid, Table2, KeyRound, Link2, X, SquareTerminal,
-  Hash, Copy, Loader2, ArrowRight, ArrowLeft, Database,
+  Hash, Copy, ArrowRight, ArrowLeft, Database, GripVertical,
 } from 'lucide-react';
+import { LogoLoader } from '../components/brand/Logo';
 import { useAppStore, ensureTableDetail } from '../stores/appStore';
 import type { TableDetail } from '../api/client';
 import { primaryColumns, foreignColumns, shortType, tableColor } from '../lib/schema';
 import { quoteIdent, selectQuery } from '../lib/engines';
 
-const W = 272;
+const W = 288;
 const HEAD = 40;
 const COLHEAD = 28;
 const ROW = 28;
@@ -75,6 +76,7 @@ export function SchemaView() {
   const [menu, setMenu] = useState<{ x: number; y: number; table: string } | null>(null);
   const [inspector, setInspector] = useState(true);
   const [panning, setPanning] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
   // Selections made on the canvas itself shouldn't move the camera.
   const pickedOnCanvas = useRef(false);
   const pick = (t: string | null) => { if (t !== useAppStore.getState().focusTable) pickedOnCanvas.current = true; setFocusTable(t); };
@@ -161,7 +163,10 @@ export function SchemaView() {
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current; if (!d) return;
     const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
-    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      d.moved = true;
+      if (d.kind === 'card' && d.id) setDragging(d.id); // lift the card only once it really moves
+    }
     if (d.kind === 'pan') setCam((c) => ({ ...c, x: d.ox + dx, y: d.oy + dy }));
     else if (d.id) { const id = d.id; setPos((p) => ({ ...p, [id]: { x: d.ox + dx / cam.k, y: d.oy + dy / cam.k } })); }
   };
@@ -170,6 +175,7 @@ export function SchemaView() {
     if (d?.kind === 'card' && d.moved) setPos((p) => { persist(p); return p; });
     if (d?.kind === 'pan' && !d.moved) pick(null);
     setPanning(false);
+    setDragging(null);
   };
 
   // Relations
@@ -250,15 +256,16 @@ export function SchemaView() {
               mongo={dbType === 'mongodb'}
               onEnter={() => setHover(n)}
               onLeave={() => setHover(null)}
-              onHeaderDown={(e) => {
-                if (e.button !== 0) return;
+              dragging={dragging === n}
+              onCardDown={(e) => {
+                // Press anywhere on a table and drag to move it; a click without moving just selects it.
+                if (e.button !== 0) { e.stopPropagation(); return; }
                 e.stopPropagation();
                 setMenu(null);
                 pick(n);
                 drag.current = { kind: 'card', id: n, sx: e.clientX, sy: e.clientY, ox: pos[n].x, oy: pos[n].y, moved: false };
                 boxRef.current?.setPointerCapture(e.pointerId);
               }}
-              onBodyDown={(e) => { e.stopPropagation(); setMenu(null); pick(n); }}
               onContext={(e) => {
                 e.preventDefault();
                 const r = boxRef.current!.getBoundingClientRect();
@@ -275,8 +282,7 @@ export function SchemaView() {
           <Center>
             {tablesLoading || names.length > 0 ? (
               <>
-                <Loader2 size={20} className="animate-spin text-ink-faint" />
-                <p className="mt-3 text-[13px] text-ink-muted">Reading schema{names.length ? ` · ${loaded} of ${names.length} tables` : '…'}</p>
+                <LogoLoader label={`Reading schema${names.length ? ` · ${loaded} of ${names.length} tables` : '…'}`} />
                 {names.length > 0 && (
                   <div className="mt-3 h-1 w-48 overflow-hidden rounded-full bg-muted">
                     <div className="h-full bg-accent transition-[width]" style={{ width: `${(loaded / names.length) * 100}%` }} />
@@ -317,7 +323,7 @@ export function SchemaView() {
           </div>
         )}
         {ready && (
-          <div className="absolute bottom-3.5 right-3 text-[11px] text-ink-faint">Drag to pan · Ctrl + scroll to zoom · Double-click a table to query</div>
+          <div className="absolute bottom-3.5 right-3 text-[11px] text-ink-faint">Drag a table to move it · Drag empty space to pan · Ctrl + scroll to zoom · Double-click to query</div>
         )}
 
         {/* Context menu */}
@@ -363,9 +369,9 @@ function Item({ icon, children, onClick, kbd }: { icon: React.ReactNode; childre
   );
 }
 
-function TableCard({ name, detail, color, x, y, selected, related, mongo, onEnter, onLeave, onHeaderDown, onBodyDown, onContext, onDoubleClick }: {
-  name: string; detail?: TableDetail; color: string; x: number; y: number; selected: boolean; related: boolean; mongo: boolean;
-  onEnter: () => void; onLeave: () => void; onHeaderDown: (e: React.PointerEvent) => void; onBodyDown: (e: React.PointerEvent) => void;
+function TableCard({ name, detail, color, x, y, selected, related, dragging, mongo, onEnter, onLeave, onCardDown, onContext, onDoubleClick }: {
+  name: string; detail?: TableDetail; color: string; x: number; y: number; selected: boolean; related: boolean; dragging: boolean; mongo: boolean;
+  onEnter: () => void; onLeave: () => void; onCardDown: (e: React.PointerEvent) => void;
   onContext: (e: React.MouseEvent) => void; onDoubleClick: () => void;
 }) {
   const pks = detail ? primaryColumns(detail) : new Set<string>();
@@ -374,34 +380,43 @@ function TableCard({ name, detail, color, x, y, selected, related, mongo, onEnte
 
   return (
     <div
-      className="absolute overflow-hidden rounded-[10px] bg-surface"
+      className={`group absolute overflow-hidden rounded-[10px] bg-surface ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
       style={{
         left: x, top: y, width: W,
+        zIndex: dragging ? 20 : selected ? 10 : 1,
         border: `1px solid ${selected ? color : related ? 'var(--color-accent-line)' : 'var(--color-line-strong)'}`,
-        boxShadow: selected ? `0 0 0 3px ${color}26, var(--shadow-e2)` : 'var(--shadow-e2)',
+        boxShadow: dragging
+          ? `0 0 0 3px ${color}22, var(--shadow-e3)`
+          : selected ? `0 0 0 3px ${color}26, var(--shadow-e2)` : 'var(--shadow-e2)',
+        transform: dragging ? 'scale(1.012)' : undefined,
+        transition: 'box-shadow .15s, transform .15s, border-color .15s',
       }}
+      onPointerDown={onCardDown}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
       onContextMenu={onContext}
       onDoubleClick={onDoubleClick}
     >
+      {/* Header: tinted with the table's colour, solid strip on top */}
       <div
-        onPointerDown={onHeaderDown}
-        className="flex cursor-grab items-center gap-2 px-3 text-white active:cursor-grabbing"
-        style={{ height: HEAD, background: color }}
+        className="flex items-center gap-2 border-b border-line px-3"
+        style={{ height: HEAD, background: `color-mix(in srgb, ${color} 9%, var(--color-surface))`, boxShadow: `inset 0 3px 0 ${color}` }}
       >
-        <Table2 size={14} className="opacity-90" />
-        <span className="truncate text-[13px] font-medium">{name}</span>
-        <span className="ml-auto text-[11px] opacity-75 tnum">{cols.length}</span>
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] text-white" style={{ background: color }}>
+          <Table2 size={11} strokeWidth={2} />
+        </span>
+        <span className="truncate text-[13px] font-medium text-ink">{name}</span>
+        <span className="ml-auto text-[11px] text-ink-faint tnum">{cols.length}</span>
+        <GripVertical size={13} className="-mr-1 shrink-0 text-ink-faint opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
       </div>
-      <div onPointerDown={onBodyDown}>
-        <div className="grid grid-cols-[1fr_92px_36px] items-center border-b border-line px-3 text-[10.5px] font-medium uppercase tracking-[0.04em] text-ink-faint" style={{ height: COLHEAD }}>
+      <div>
+        <div className="grid grid-cols-[minmax(0,1fr)_96px_34px] items-center gap-2 border-b border-line px-3 text-[10.5px] font-medium uppercase tracking-[0.04em] text-ink-faint" style={{ height: COLHEAD }}>
           <span>Name</span><span>Type</span><span className="text-right">{mongo ? '' : 'Null'}</span>
         </div>
         {cols.slice(0, MAX_ROWS).map((c) => {
           const pk = pks.has(c.name); const fk = fks.get(c.name);
           return (
-            <div key={c.name} className="grid grid-cols-[1fr_92px_36px] items-center px-3 text-[12px] hover:bg-subtle" style={{ height: ROW }} title={fk ? `${c.name} → ${fk.table}.${fk.column}` : `${c.name} · ${c.type}`}>
+            <div key={c.name} className="grid grid-cols-[minmax(0,1fr)_96px_34px] items-center gap-2 px-3 text-[12px] hover:bg-subtle" style={{ height: ROW }} title={fk ? `${c.name} → ${fk.table}.${fk.column}` : `${c.name} · ${c.type}`}>
               <span className="flex min-w-0 items-center gap-1.5">
                 {pk ? <KeyRound size={11} className="shrink-0 text-[#d99a14]" /> : fk ? <Link2 size={11} className="shrink-0 text-accent" /> : <span className="w-[11px] shrink-0" />}
                 <span className={`truncate ${pk ? 'font-medium text-ink' : 'text-ink-2'}`}>{c.name}</span>

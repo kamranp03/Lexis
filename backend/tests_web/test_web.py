@@ -199,3 +199,94 @@ def test_desktop_cloud_ai_flow(client, make_user, cloud):
 
 def test_desktop_cloud_ai_requires_login(client):
     assert client.post("/api/cloud-ai/start").status_code == 401
+
+
+# --- release hardening ------------------------------------------------------
+def test_security_headers_and_no_docs(client):
+    r = client.get("/api/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["cache-control"] == "no-store"
+    assert "max-age" in r.headers["strict-transport-security"]
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_oversized_ai_input_rejected(client, make_user):
+    h = make_user()
+    r = client.post("/api/ai/nl-to-query", headers=h, json={"connection_id": 1, "prompt": "x" * 5000})
+    assert r.status_code == 422
+
+
+def test_clear_history_only_own(client, make_user):
+    from app.database import async_session
+    from app.services.history_service import add_history
+    import asyncio
+
+    h, other = make_user(), make_user()
+    ids = [client.get("/api/auth/me", headers=x).json()["id"] for x in (h, other)]
+    conns = [_conn(client, x).json()["id"] for x in (h, other)]
+
+    async def seed():
+        async with async_session() as db:
+            for uid, cid in zip(ids, conns):
+                await add_history(db, uid, cid, "SELECT 1", "raw", "success")
+    asyncio.run(seed())
+
+    assert client.delete("/api/history", headers=h).json() == {"deleted": 1}
+    assert client.get("/api/history", headers=h).json() == []
+    assert len(client.get("/api/history", headers=other).json()) == 1
+
+
+def test_change_password(client):
+    r = client.post("/api/auth/register", json={"email": "pw-change@example.com", "password": "password123"})
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    wrong = client.post("/api/auth/password", headers=h, json={"current_password": "nope-nope", "new_password": "newpassword1"})
+    assert wrong.status_code == 400
+    short = client.post("/api/auth/password", headers=h, json={"current_password": "password123", "new_password": "short"})
+    assert short.status_code == 400
+    ok = client.post("/api/auth/password", headers=h, json={"current_password": "password123", "new_password": "newpassword1"})
+    assert ok.status_code == 200
+    assert client.post("/api/auth/login", json={"email": "pw-change@example.com", "password": "password123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "pw-change@example.com", "password": "newpassword1"}).status_code == 200
+
+
+def test_delete_account_removes_everything(client):
+    r = client.post("/api/auth/register", json={"email": "gone@example.com", "password": "password123"})
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert _conn(client, h).status_code == 200
+    assert client.request("DELETE", "/api/auth/account", headers=h, json={"password": "wrong-pass"}).status_code == 400
+    assert client.request("DELETE", "/api/auth/account", headers=h, json={"password": "password123"}).status_code == 200
+    assert client.get("/api/auth/me", headers=h).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "gone@example.com", "password": "password123"}).status_code == 401
+    # The email can be used again
+    assert client.post("/api/auth/register", json={"email": "gone@example.com", "password": "password123"}).status_code == 200
+
+
+def test_assistant_sends_no_database_info(client, make_user, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "server-key")
+    monkeypatch.setattr(settings, "CLOUD_AI_DAILY_LIMIT", 5)
+    seen = {}
+
+    class Fake:
+        def invoke(self, messages):
+            seen["messages"] = messages
+            return LLMResponse(content="Click **Add database**.")
+    monkeypatch.setattr("app.routers.assistant.build_llm", lambda cfg, temperature=0.6: Fake())
+
+    h = make_user()
+    _conn(client, h, name="secret-prod-db")
+    r = client.post("/api/assistant/ask", headers=h, json={"messages": [
+        {"role": "assistant", "content": "Hi, how can I help?"},
+        {"role": "user", "content": "How do I connect a database?"},
+    ]}).json()
+    assert r == {"answer": "Click **Add database**.", "error": None}
+    msgs = seen["messages"]
+    assert msgs[0]["role"] == "system" and msgs[1]["role"] == "user"  # leading assistant turn dropped
+    assert "secret-prod-db" not in str(msgs) and "8.8.8.8" not in str(msgs)
+    assert client.get("/api/ai/settings", headers=h).json()["cloud_usage"]["used"] == 1
+
+
+def test_assistant_reports_ai_not_set_up(client, make_user):
+    r = client.post("/api/assistant/ask", headers=make_user(), json={"messages": [{"role": "user", "content": "hi"}]}).json()
+    assert r["answer"] is None and "not available on this server" in r["error"]

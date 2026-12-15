@@ -7,6 +7,7 @@ import { useAppStore, ensureTableDetail } from '../../stores/appStore';
 import { getTables } from '../../api/client';
 import { engine, hostLabel, selectQuery } from '../../lib/engines';
 import { EngineTile } from '../../components/brand/EngineTile';
+import { LogoMark } from '../../components/brand/Logo';
 import { primaryColumns, foreignColumns, shortType } from '../../lib/schema';
 
 export function Explorer() {
@@ -70,7 +71,7 @@ export function Explorer() {
               <div className="ml-[13px] border-l border-line pl-1.5">
                 {tablesLoading && tables.length === 0 && (
                   <div className="flex items-center gap-2 px-2 py-2 text-[12px] text-ink-faint">
-                    <Loader2 size={12} className="animate-spin" /> Reading schema…
+                    <LogoMark size={14} animated /> Reading schema…
                   </div>
                 )}
                 {!tablesLoading && tables.length === 0 && <EmptyNote>No tables found.</EmptyNote>}

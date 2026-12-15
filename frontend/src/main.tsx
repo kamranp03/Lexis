@@ -18,3 +18,6 @@ createRoot(document.getElementById('root')!).render(
     {isApp ? <AuthGate><App /></AuthGate> : <Landing />}
   </StrictMode>,
 )
+
+// React now owns the loading screen (AuthGate); drop the pre-JS splash styles.
+document.documentElement.classList.remove('lx-boot')

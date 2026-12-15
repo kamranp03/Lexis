@@ -1,5 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
+from sqlalchemy import delete, desc, select
 from app.models.history import QueryHistoryORM
 
 
@@ -69,3 +69,12 @@ async def delete_history(db: AsyncSession, user_id: int, history_id: int) -> boo
     await db.delete(entry)
     await db.commit()
     return True
+
+
+async def clear_history(db: AsyncSession, user_id: int, connection_id: int | None = None) -> int:
+    stmt = delete(QueryHistoryORM).where(QueryHistoryORM.user_id == user_id)
+    if connection_id:
+        stmt = stmt.where(QueryHistoryORM.connection_id == connection_id)
+    result = await db.execute(stmt)
+    await db.commit()
+    return result.rowcount or 0

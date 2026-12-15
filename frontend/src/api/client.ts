@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { toast } from '../stores/toastStore';
 
 declare global {
   // Desktop app: the app shell injects the local backend's address + access token.
@@ -31,12 +32,24 @@ const authHeaders = (): Record<string, string> => {
   return h;
 };
 
+// --- Activity: how many requests are in flight (the sidebar logo animates while > 0) ---
+let pending = 0;
+const activityListeners = new Set<(n: number) => void>();
+const setPending = (delta: number) => { pending = Math.max(0, pending + delta); activityListeners.forEach((l) => l(pending)); };
+export const onActivity = (l: (n: number) => void) => { activityListeners.add(l); return () => { activityListeners.delete(l); }; };
+
 api.interceptors.request.use((config) => {
   Object.assign(config.headers, authHeaders());
+  setPending(1);
   return config;
 });
-api.interceptors.response.use(undefined, (error) => {
+api.interceptors.response.use((res) => { setPending(-1); return res; }, (error) => {
+  setPending(-1);
   if (error?.response?.status === 401 && getToken()) logout();
+  // No response at all: the server is down or the network is gone (once, deduplicated).
+  if (!error?.response && error?.code !== 'ERR_CANCELED') {
+    toast.error(DESKTOP ? "Can't reach the Lexis engine" : "Can't reach the Lexis server", 'Check your internet connection and try again.');
+  }
   return Promise.reject(error);
 });
 
@@ -128,6 +141,8 @@ export const getHistory = (params?: { connection_id?: number; favorites_only?: b
   api.get<HistoryEntry[]>('/history', { params }).then(r => r.data);
 export const toggleFavorite = (id: number) => api.post<HistoryEntry>(`/history/${id}/favorite`).then(r => r.data);
 export const deleteHistoryEntry = (id: number) => api.delete(`/history/${id}`);
+export const clearHistory = (connection_id?: number) =>
+  api.delete<{ deleted: number }>('/history', { params: connection_id ? { connection_id } : {} }).then(r => r.data);
 
 // --- AI ---
 export interface AIResponse {
@@ -260,3 +275,11 @@ export const getStatus = () => api.get<{ status: string; app_mode: AppMode }>('/
 export const login = (email: string, password: string) => api.post<AuthSession>('/auth/login', { email, password }).then(r => r.data);
 export const register = (email: string, password: string) => api.post<AuthSession>('/auth/register', { email, password }).then(r => r.data);
 export const getMe = () => api.get<AuthUser>('/auth/me').then(r => r.data);
+export const changePassword = (current_password: string, new_password: string) =>
+  api.post('/auth/password', { current_password, new_password }).then(r => r.data);
+export const deleteAccount = (password: string) => api.delete('/auth/account', { data: { password } }).then(r => r.data);
+
+// --- Assistant (product help; receives the chat only, never database contents) ---
+export interface AssistantTurn { role: 'user' | 'assistant'; content: string }
+export const askAssistant = (messages: AssistantTurn[]) =>
+  api.post<{ answer: string | null; error: string | null }>('/assistant/ask', { messages }).then(r => r.data);

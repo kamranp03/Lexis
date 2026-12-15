@@ -36,6 +36,7 @@ export function QueryEditor({ onExecute }: Props) {
   const runRef = useRef(onExecute);
   useEffect(() => { runRef.current = onExecute; });
   const { queryText, setQueryText, activeConnection, tables } = useAppStore();
+  const fontSize = useAppStore((s) => s.prefs.editorFontSize);
   const isMongo = activeConnection?.db_type === 'mongodb';
   const internalChangeRef = useRef(false);
   const tableKey = tables.map((t) => t.name).join(',');
@@ -73,5 +74,5 @@ export function QueryEditor({ onExecute }: Props) {
     if (current !== queryText) view.dispatch({ changes: { from: 0, to: current.length, insert: queryText } });
   }, [queryText]);
 
-  return <div ref={containerRef} className="h-full" />;
+  return <div ref={containerRef} className="h-full" style={{ '--editor-font-size': `${fontSize}px` } as React.CSSProperties} />;
 }

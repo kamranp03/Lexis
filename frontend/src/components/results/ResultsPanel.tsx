@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, Download, Loader2, TableProperties, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, TableProperties, X } from 'lucide-react';
+import { LogoMark } from '../brand/Logo';
 import { useAppStore } from '../../stores/appStore';
 import { SQLTable } from './SQLTable';
 import { DocumentView } from './DocumentView';
@@ -35,7 +36,7 @@ export function ResultsPanel() {
         </div>
 
         <div className="ml-auto flex items-center gap-2">
-          {isExecuting && <span className="flex items-center gap-1.5 text-[12px] text-ink-muted"><Loader2 size={12} className="animate-spin" /> Executing</span>}
+          {isExecuting && <span className="flex items-center gap-2 text-[12px] text-ink-muted"><LogoMark size={14} animated /> Running query</span>}
           {!isExecuting && queryResult && !queryResult.error && (
             <span className="flex items-center gap-1.5 rounded-[6px] bg-pos-bg px-2 py-1 text-[11.5px] text-pos tnum">
               <CheckCircle2 size={12} /> {queryResult.row_count} row{queryResult.row_count === 1 ? '' : 's'} · {queryResult.execution_ms} ms

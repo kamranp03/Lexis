@@ -1,10 +1,10 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Any
 
 
 class QueryRequest(BaseModel):
     connection_id: int
-    query: str
+    query: str = Field(max_length=100_000)
     confirm_dangerous: bool = False  # user confirmed a destructive query
 
 

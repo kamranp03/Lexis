@@ -54,6 +54,7 @@ Tables are created automatically on first start.
 - Paste env values **without quotes**. Render keeps them literally, and a quoted `DATABASE_URL` fails at startup.
 - Use Neon's **unpooled** URL (host without `-pooler`).
 - In Vercel, add `VITE_API_URL` as type **Config**, not Secret. It is built into the public page. Changing it needs a **Redeploy**.
+- `frontend/vercel.json` sets a Content-Security-Policy whose `connect-src` names the backend URL. If the backend URL changes, update it there too, or the app can't reach the API.
 - Copy the Render URL from the service page, don't retype it (`l` vs `1`).
 - Vercel won't save a new production branch until that branch has a deployment: push to it first.
 - If the page says "Can't reach the Lexis server", check `<render-url>/api/status` first, then `CORS_ORIGINS`.

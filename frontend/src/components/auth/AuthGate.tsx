@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { DESKTOP, getMe, getStatus, getToken, type AppMode } from '../../api/client';
 import { useAppStore } from '../../stores/appStore';
 import { LoginView } from './LoginView';
+import { LogoMark } from '../brand/Logo';
 
 type State = 'loading' | 'ready' | 'login' | 'offline';
 
@@ -49,8 +50,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('lexis:logout', onLogout);
   }, [mode, setSession]);
 
-  if (state === 'loading') return <Centered>{DESKTOP ? 'Starting Lexis…' : 'Loading…'}</Centered>;
-  if (state === 'offline') return <Centered>Can't reach the Lexis server. Check your connection and refresh.</Centered>;
+  if (state === 'loading') return <BootSplash />;
+  if (state === 'offline') return <BootSplash offline />;
   if (state === 'login') {
     return <LoginView onLoggedIn={(user) => {
       // Fresh account → fresh workspace state; reload is the simplest reliable reset.
@@ -61,6 +62,35 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function Centered({ children }: { children: ReactNode }) {
-  return <div className="flex h-screen items-center justify-center bg-app text-[13px] text-ink-muted">{children}</div>;
+/**
+ * Full-screen loader while the app connects. The mark sits exactly where the pre-JS
+ * splash in index.html drew it, so the hand-over is seamless.
+ */
+function BootSplash({ offline = false }: { offline?: boolean }) {
+  // The hosted server sleeps when idle; after a few seconds, say why it's slow.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 5000);
+    return () => clearTimeout(t);
+  }, []);
+
+  const status = offline
+    ? "Can't reach the Lexis server."
+    : DESKTOP
+      ? (slow ? 'Starting the local engine. Almost there.' : 'Starting Lexis')
+      : (slow ? 'Waking the server. The first load can take up to a minute.' : 'Loading your workspace');
+
+  return (
+    <div className="boot-splash" role="status" aria-live="polite" style={{ animationDelay: '0s' }}>
+      <LogoMark size={44} animated={!offline} />
+      <div className="absolute left-1/2 top-[calc(50%+30px)] flex -translate-x-1/2 flex-col items-center">
+        <span className="boot-word">Lexis</span>
+        {!offline && <span className="boot-track" />}
+        <span className="boot-status text-center">{status}</span>
+        {offline && (
+          <button className="btn btn-outline mt-4" onClick={() => window.location.reload()}>Try again</button>
+        )}
+      </div>
+    </div>
+  );
 }

@@ -1,7 +1,7 @@
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
@@ -22,32 +22,37 @@ from app.services.rate_limit import limiter
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 
+# Size caps: requests go to a paid model (and over the network); nothing legitimate is bigger.
+MAX_PROMPT = 2_000
+MAX_QUERY = 100_000
+
+
 class NLQueryRequest(BaseModel):
     connection_id: int
-    prompt: str
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT)
     generate_only: bool = False
 
 
 class ExplainRequest(BaseModel):
     connection_id: int
-    query: str
-    results: list[dict] = []
+    query: str = Field(max_length=MAX_QUERY)
+    results: list[dict] = Field(default_factory=list, max_length=50)  # only the first 20 are used
 
 
 class OptimizeRequest(BaseModel):
     connection_id: int
-    query: str
+    query: str = Field(max_length=MAX_QUERY)
 
 
 class FixRequest(BaseModel):
     connection_id: int
-    query: str
-    error: str
+    query: str = Field(max_length=MAX_QUERY)
+    error: str = Field(max_length=5_000)
 
 
 class ExploreRequest(BaseModel):
     connection_id: int
-    question: str
+    question: str = Field(min_length=1, max_length=MAX_PROMPT)
 
 
 class AIResponse(BaseModel):

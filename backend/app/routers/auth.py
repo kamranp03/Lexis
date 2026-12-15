@@ -2,13 +2,16 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.models.user import UserORM
+from app.models.ai_settings import AISettingsORM
+from app.models.connection import ConnectionORM
+from app.models.history import QueryHistoryORM
+from app.models.user import AIUsageORM, UserORM
 from app.services.auth import (
     CurrentUser, create_token, get_current_user, hash_password, validate_password, verify_password,
 )
@@ -71,3 +74,49 @@ async def login(request: Request, data: Credentials, db: AsyncSession = Depends(
 @router.get("/me")
 async def me(user: CurrentUser = Depends(get_current_user)):
     return {"id": user.id, "email": user.email}
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class AccountDelete(BaseModel):
+    password: str
+
+
+async def _verified_user(db: AsyncSession, user: CurrentUser, password: str) -> UserORM:
+    row = await db.get(UserORM, user.id)
+    if row is None or not verify_password(password, row.password_hash):
+        raise HTTPException(400, "Current password is wrong.")
+    return row
+
+
+@router.post("/password")
+@limiter.limit("5/minute")
+async def change_password(
+    request: Request, data: PasswordChange,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
+    _require_web()
+    row = await _verified_user(db, user, data.current_password)
+    validate_password(data.new_password)
+    row.password_hash = hash_password(data.new_password)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/account")
+@limiter.limit("5/minute")
+async def delete_account(
+    request: Request, data: AccountDelete,
+    db: AsyncSession = Depends(get_db), user: CurrentUser = Depends(get_current_user),
+):
+    """Delete the account and everything saved for it. Explicit deletes: SQLite skips FK cascades."""
+    _require_web()
+    row = await _verified_user(db, user, data.password)
+    for model in (QueryHistoryORM, ConnectionORM, AISettingsORM, AIUsageORM):
+        await db.execute(delete(model).where(model.user_id == user.id))
+    await db.delete(row)
+    await db.commit()
+    return {"ok": True}

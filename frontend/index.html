@@ -6,12 +6,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Lexis is one workspace for every database you run: connect PostgreSQL, MySQL, MongoDB and Oracle, map schemas visually and query them side by side." />
     <title>Lexis · One workspace for every database</title>
-    <script>
-      try { if (localStorage.getItem('dbpro-dark') === 'true' && location.pathname.startsWith('/app')) document.documentElement.classList.add('dark'); } catch (e) {}
-    </script>
+    <script src="/theme-init.js"></script>
+    <style>
+      /* Boot splash before the app bundle runs (workspace only; see theme-init.js). */
+      #lx-boot { display: none; }
+      .lx-boot body { margin: 0; background: #f8f8fa; }
+      .lx-boot.dark body { background: #0d0d0f; }
+      .lx-boot #lx-boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; animation: lxb-in .4s ease .12s both; }
+      .lx-boot #lx-boot rect.b { transform-box: fill-box; transform-origin: left center; animation: lxb-write 1.6s cubic-bezier(.2,0,0,1) infinite; }
+      .lx-boot #lx-boot rect.b2 { animation-delay: .14s; } .lx-boot #lx-boot rect.b3 { animation-delay: .28s; }
+      @keyframes lxb-write { 0% { transform: scaleX(0); opacity: 0; } 12% { opacity: 1; } 38%, 72% { transform: scaleX(1); opacity: 1; } 100% { opacity: 0; } }
+      @keyframes lxb-in { from { opacity: 0; } to { opacity: 1; } }
+      .lx-boot.dark #lx-boot rect.t { fill: #f4f4f5; } .lx-boot.dark #lx-boot rect.b1, .lx-boot.dark #lx-boot rect.b2 { fill: #151517; }
+      @media (prefers-reduced-motion: reduce) { .lx-boot #lx-boot rect.b { animation: none; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="lx-boot" aria-label="Loading Lexis">
+        <svg width="44" height="44" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect class="t" width="32" height="32" rx="8" fill="#1c1c1c" />
+          <rect class="b b1" x="8.5" y="9" width="15" height="3.6" rx="1.8" fill="#fff" />
+          <rect class="b b2" x="8.5" y="14.2" width="15" height="3.6" rx="1.8" fill="#fff" fill-opacity="0.72" />
+          <rect class="b b3" x="8.5" y="19.4" width="9" height="3.6" rx="1.8" fill="#60a5fa" />
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

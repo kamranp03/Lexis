@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Search, Plus, Workflow, SquareTerminal, MoreHorizontal, Pencil, Activity, Trash2, RefreshCw, Loader2,
-  Database, CircleCheck, History, Clock3, ChevronRight, Bot, PlugZap, MessageSquareText, Check,
+  Database, CircleCheck, History, Clock3, ChevronRight, Cpu, PlugZap, MessageSquareText, Check,
 } from 'lucide-react';
 import { useAppStore } from '../stores/appStore';
+import { toast } from '../stores/toastStore';
+import { AI_CHOSEN_KEY } from './AISettingsView';
 import {
-  deleteConnection, getConnections, getHistory, testConnection, type Connection, type HistoryEntry,
+  deleteConnection, errorMessage, getConnections, getHistory, testConnection, type Connection, type HistoryEntry,
 } from '../api/client';
 import { ENGINES, engine, hostLabel, timeAgo, type EngineId } from '../lib/engines';
 import { ConnectionTile } from '../components/brand/ProviderLogo';
@@ -89,12 +91,16 @@ export function DatabasesView() {
   };
 
   const remove = async (c: Connection) => {
-    await deleteConnection(c.id);
-    healthCache.delete(c.id);
-    setConnections(await getConnections());
-    if (activeConnection?.id === c.id) setActiveConnection(null);
+    try {
+      await deleteConnection(c.id);
+      healthCache.delete(c.id);
+      setConnections(await getConnections());
+      if (activeConnection?.id === c.id) setActiveConnection(null);
+      toast.success(`Removed ${c.name}`, 'The database itself was not touched.');
+    } catch (e) { toast.error(`Couldn't remove ${c.name}`, errorMessage(e)); }
   };
 
+  const aiChosen = !!localStorage.getItem(AI_CHOSEN_KEY);
   const dismissSetup = () => { localStorage.setItem(SETUP_DISMISSED_KEY, '1'); setSetupDismissed(true); };
   const addDatabase = () => setShowConnectionModal(true);
   const needConnection = (v: 'schema' | 'console') => () => {
@@ -130,16 +136,16 @@ export function DatabasesView() {
               <button className="text-[12px] font-medium text-accent hover:underline" onClick={dismissSetup}>Dismiss</button>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <SetupCard icon={<PlugZap size={15} />} tint="blue" done={connections.length > 0} title="Connect a database"
+              <SetupCard step={1} icon={<PlugZap size={15} />} done={connections.length > 0} title="Connect a database"
                 text={appMode === 'web' ? 'Paste a connection string from Supabase, Neon, Atlas or any cloud host.' : 'Add a local or cloud database with host details or a URI.'}
                 onClick={addDatabase} />
-              <SetupCard icon={<Bot size={15} />} tint="violet" title="Choose your AI"
+              <SetupCard step={2} icon={<Cpu size={15} />} done={aiChosen} title="Choose your AI"
                 text="Use Lexis Cloud AI, your own API key, or a private model on your computer."
                 onClick={() => setView('ai')} />
-              <SetupCard icon={<Workflow size={15} />} tint="green" title="Explore the schema"
+              <SetupCard step={3} icon={<Workflow size={15} />} title="Explore the schema"
                 text="See tables, columns and relationships as a diagram."
                 onClick={needConnection('schema')} />
-              <SetupCard icon={<MessageSquareText size={15} />} tint="amber" done={(history?.length ?? 0) > 0} title="Ask in plain English"
+              <SetupCard step={4} icon={<MessageSquareText size={15} />} done={(history?.length ?? 0) > 0} title="Ask in plain English"
                 text="Describe what you need; Lexis writes and runs the query."
                 onClick={needConnection('console')} />
             </div>
@@ -148,14 +154,14 @@ export function DatabasesView() {
 
         {/* Metrics */}
         <section className="card mt-4 grid grid-cols-2 divide-line lg:grid-cols-4 lg:divide-x">
-          <Metric icon={<Database size={15} />} tint="blue" label="Connections" value={connections.length}
+          <Metric icon={<Database size={15} />} label="Connections" value={connections.length}
             sub={engineIds.length ? engineIds.map((id) => ENGINES[id].label).join(', ') : 'None yet'} />
-          <Metric icon={<CircleCheck size={15} />} tint="green" label="Online"
+          <Metric icon={<CircleCheck size={15} />} label="Online"
             value={connections.length ? <>{online}<span className="text-ink-faint"> / {connections.length}</span></> : '—'}
             sub={checking ? 'Checking…' : failing ? `${failing} not responding` : connections.length ? 'All responding' : 'Nothing to check'}
             subTone={failing && !checking ? 'neg' : undefined} />
-          <Metric icon={<History size={15} />} tint="violet" label="Queries" value={history ? queriesInRange : '—'} sub={`Last ${ACTIVITY_DAYS} days`} />
-          <Metric icon={<Clock3 size={15} />} tint="amber" label="Last activity" value={timeAgo(lastUsed)}
+          <Metric icon={<History size={15} />} label="Queries" value={history ? queriesInRange : '—'} sub={`Last ${ACTIVITY_DAYS} days`} />
+          <Metric icon={<Clock3 size={15} />} label="Last activity" value={timeAgo(lastUsed)}
             sub={lastUsed ? new Date(lastUsed).toLocaleString() : 'No queries yet'} />
         </section>
 
@@ -247,41 +253,35 @@ export function DatabasesView() {
 }
 
 // ---------------------------------------------------------------------------
-type Tint = 'blue' | 'green' | 'violet' | 'amber';
-const TINTS: Record<Tint, string> = {
-  blue: 'bg-[#eff6ff] text-[#2563eb] dark:bg-[#2563eb]/15 dark:text-[#60a5fa]',
-  green: 'bg-[#ecfdf3] text-[#16a34a] dark:bg-[#16a34a]/15 dark:text-[#4ade80]',
-  violet: 'bg-[#f5f3ff] text-[#7c3aed] dark:bg-[#7c3aed]/15 dark:text-[#a78bfa]',
-  amber: 'bg-[#fffbeb] text-[#d97706] dark:bg-[#d97706]/15 dark:text-[#fbbf24]',
-};
-
-function IconChip({ tint, children }: { tint: Tint; children: ReactNode }) {
-  return <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] ${TINTS[tint]}`}>{children}</span>;
+function IconChip({ children }: { children: ReactNode }) {
+  return <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-line bg-subtle text-ink-muted">{children}</span>;
 }
 
-function SetupCard({ icon, tint, title, text, done, onClick }: {
-  icon: ReactNode; tint: Tint; title: string; text: string; done?: boolean; onClick: () => void;
+/** Numbered first-run step; turns into a check once done. */
+function SetupCard({ step, icon, title, text, done, onClick }: {
+  step: number; icon: ReactNode; title: string; text: string; done?: boolean; onClick: () => void;
 }) {
   return (
     <button onClick={onClick} className="group flex flex-col rounded-[10px] border border-line bg-surface p-3.5 text-left transition-colors hover:border-line-strong hover:bg-subtle">
       <div className="flex items-center justify-between">
-        <IconChip tint={tint}>{icon}</IconChip>
+        <IconChip>{icon}</IconChip>
         {done
-          ? <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-pos"><Check size={12} /> Done</span>
-          : <ChevronRight size={15} className="text-ink-faint transition-transform group-hover:translate-x-0.5" />}
+          ? <span className="inline-flex items-center gap-1 rounded-full bg-pos-bg px-2 py-0.5 text-[11px] font-medium text-pos"><Check size={11} /> Done</span>
+          : <span className="text-[11.5px] text-ink-faint tnum">Step {step}</span>}
       </div>
-      <div className="mt-3 text-[13px] font-semibold text-ink">{title}</div>
+      <div className={`mt-3 text-[13px] font-semibold ${done ? 'text-ink-muted' : 'text-ink'}`}>{title}</div>
       <div className="mt-0.5 text-[12px] leading-relaxed text-ink-muted">{text}</div>
+      {!done && <span className="mt-3 inline-flex items-center gap-1 text-[12px] font-medium text-ink">Start <ChevronRight size={13} className="transition-transform group-hover:translate-x-0.5" /></span>}
     </button>
   );
 }
 
-function Metric({ icon, tint, label, value, sub, subTone }: {
-  icon: ReactNode; tint: Tint; label: string; value: ReactNode; sub: string; subTone?: 'neg';
+function Metric({ icon, label, value, sub, subTone }: {
+  icon: ReactNode; label: string; value: ReactNode; sub: string; subTone?: 'neg';
 }) {
   return (
     <div className="flex items-center gap-3 px-5 py-4">
-      <IconChip tint={tint}>{icon}</IconChip>
+      <IconChip>{icon}</IconChip>
       <div className="min-w-0">
         <div className="text-[12px] text-ink-muted">{label}</div>
         <div className="font-display text-[19px] font-semibold leading-tight tracking-[-0.02em] text-ink tnum">{value}</div>

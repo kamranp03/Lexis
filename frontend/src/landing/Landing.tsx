@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { FaApple, FaWindows } from 'react-icons/fa';
 import {
   ArrowRight, ArrowUpRight, Database, Activity, Workflow, SquareTerminal, History, Download, FileJson,
-  KeyRound, MousePointerClick, Move, Command, Check,
+  KeyRound, Play, MousePointerClick, Move, Command, Check, ShieldCheck, HardDrive, Cpu,
 } from 'lucide-react';
 import { Logo } from '../components/brand/Logo';
 import { ENGINES, type EngineId } from '../lib/engines';
@@ -9,6 +10,8 @@ import { EngineTile } from '../components/brand/EngineTile';
 import { Scenery } from './Scenery';
 import { OverviewCard, StatCard, MiniTable, AppMock, type MockTab } from './Mocks';
 import { T_USERS, T_ORDERS } from './data';
+import { ProductFilm } from './ProductFilm';
+import { DOWNLOAD_URL, detectPlatform, PLATFORM_LABEL } from '../lib/download';
 
 const APP = '/app';
 
@@ -18,10 +21,12 @@ export function Landing() {
       <Nav />
       <Hero />
       <Engines />
+      <Film />
       <Capabilities />
       <Dashboard />
       <Workflow3 />
       <Details />
+      <DownloadSection />
       <Cta />
       <Footer />
     </div>
@@ -54,10 +59,11 @@ function Nav() {
           <a href="#product" className="hover:text-ink">Product</a>
           <a href="#dashboard" className="hover:text-ink">Dashboard</a>
           <a href="#engines" className="hover:text-ink">Engines</a>
-          <a href="#workflow" className="hover:text-ink">How it works</a>
+          <a href="#film" className="hover:text-ink">How it works</a>
+          <a href="#download" className="hover:text-ink">Download</a>
         </nav>
         <div className="ml-auto flex items-center gap-2">
-          <a href={APP} className="btn btn-outline btn-lg hidden sm:inline-flex">Open workspace</a>
+          <a href="#download" className="btn btn-outline btn-lg hidden sm:inline-flex"><Download size={15} /> Desktop app</a>
           <a href={APP} className="btn btn-dark btn-lg">Get started</a>
         </div>
       </Container>
@@ -77,11 +83,11 @@ function Hero() {
           </h1>
           <div className="rise pb-2" style={{ animationDelay: '120ms' }}>
             <p className="max-w-[420px] text-[15.5px] leading-relaxed text-ink-muted">
-              Connect PostgreSQL, MySQL, MongoDB and Oracle side by side. Map schemas visually, run queries, and keep every connection healthy from a single place.
+              Connect PostgreSQL, MySQL, MongoDB and Oracle side by side. See every schema as a diagram, ask for queries in plain English, and keep your data in your own database.
             </p>
             <div className="mt-6 flex flex-wrap gap-2.5">
               <a href={APP} className="btn btn-dark btn-lg">Get started <ArrowRight size={15} /></a>
-              <a href="#dashboard" className="btn btn-outline btn-lg">See the dashboard</a>
+              <a href="#film" className="btn btn-outline btn-lg"><Play size={13} fill="currentColor" /> See how it works</a>
             </div>
           </div>
         </div>
@@ -101,6 +107,26 @@ function Hero() {
           <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-app/70 to-transparent" />
           <div className="absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full border border-white/60 bg-surface/80 px-3 py-1 text-[12px] text-ink-muted backdrop-blur">Workspace overview</div>
         </div>
+      </Container>
+    </section>
+  );
+}
+
+/* ─── Film: how it works ─── */
+function Film() {
+  return (
+    <section id="film" className="py-20">
+      <Container>
+        <div className="mb-10 grid items-end gap-6 lg:grid-cols-[1.2fr_1fr]">
+          <div>
+            <Eyebrow>See it work</Eyebrow>
+            <H2 className="mt-4">From connection string to answers, in four steps</H2>
+          </div>
+          <p className="max-w-[440px] text-[15px] leading-relaxed text-ink-muted lg:justify-self-end">
+            A short walk through the real workspace: connect a database, ask a question in plain English, explore the schema and get help when you need it.
+          </p>
+        </div>
+        <ProductFilm />
       </Container>
     </section>
   );
@@ -254,9 +280,9 @@ function Dashboard() {
 /* ─── How it works ─── */
 function Workflow3() {
   const steps = [
-    { n: '01', t: 'Connect', b: 'Pick an engine and enter host details or paste a connection URI. Lexis checks the driver is available before you save.' },
+    { n: '01', t: 'Connect', b: 'Paste a connection string from Neon, Supabase, Atlas or any host. Lexis detects the engine; your password is encrypted.' },
     { n: '02', t: 'Map', b: 'Open the schema diagram to see tables, keys and relations. Drag tables into place; the layout is remembered.' },
-    { n: '03', t: 'Query', b: 'Double-click any table to start a query, run it with Ctrl + Enter, then sort, filter and export the results.' },
+    { n: '03', t: 'Ask or write', b: 'Describe what you need in plain English and Lexis writes the SQL, or write it yourself. Run with Ctrl + Enter and export the results.' },
   ];
   return (
     <section id="workflow" className="py-20">
@@ -309,6 +335,51 @@ function Details() {
   );
 }
 
+/* ─── Download ─── */
+function DownloadSection() {
+  const platform = detectPlatform();
+  const options = [
+    { id: 'windows' as const, label: 'Windows', note: 'Windows 10 and 11 · installer (.exe)', Icon: FaWindows },
+    { id: 'mac' as const, label: 'macOS', note: 'Apple silicon (M1 and newer) · disk image (.dmg)', Icon: FaApple },
+  ];
+  return (
+    <section id="download" className="py-20">
+      <Container>
+        <div className="grid gap-10 overflow-hidden rounded-[22px] border border-line bg-surface p-8 md:p-12 lg:grid-cols-[1fr_1.1fr]">
+          <div>
+            <Eyebrow>Desktop app</Eyebrow>
+            <H2 className="mt-4">Run Lexis on your own computer</H2>
+            <p className="mt-4 max-w-[440px] text-[15px] leading-relaxed text-ink-muted">
+              The desktop app adds what a website can't reach: databases on localhost and your private network, and an AI that runs fully offline.
+            </p>
+            <ul className="mt-6 space-y-3 text-[14px] text-ink-2">
+              <li className="flex items-start gap-3"><HardDrive size={16} className="mt-0.5 shrink-0 text-ink-muted" /> Local and private databases, no account needed</li>
+              <li className="flex items-start gap-3"><Cpu size={16} className="mt-0.5 shrink-0 text-ink-muted" /> Private Local AI with Ollama, set up in one click</li>
+              <li className="flex items-start gap-3"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-ink-muted" /> Everything stays on your machine, encrypted with your system keychain</li>
+            </ul>
+          </div>
+          <div className="flex flex-col justify-center gap-3">
+            {options.map(({ id, label, note, Icon }) => (
+              <a
+                key={id} href={DOWNLOAD_URL} target="_blank" rel="noopener noreferrer"
+                className={`group flex items-center gap-4 rounded-[14px] border p-5 transition-colors ${id === platform ? 'border-ink bg-ink text-surface' : 'border-line bg-subtle text-ink hover:border-line-strong'}`}
+              >
+                <Icon size={26} className="shrink-0" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium">Download for {label}</span>
+                  <span className={`block text-[12.5px] ${id === platform ? 'text-surface/70' : 'text-ink-muted'}`}>{note}</span>
+                </span>
+                <Download size={17} className="shrink-0 transition-transform group-hover:translate-y-0.5" />
+              </a>
+            ))}
+            <p className="mt-1 text-[12.5px] text-ink-faint">Prefer the browser? <a href={APP} className="text-ink-muted underline decoration-line-strong underline-offset-2 hover:text-ink">Open the web workspace</a> for cloud databases.</p>
+          </div>
+        </div>
+      </Container>
+    </section>
+  );
+}
+
 /* ─── CTA ─── */
 function Cta() {
   return (
@@ -321,7 +392,7 @@ function Cta() {
             <p className="mx-auto mt-4 max-w-[460px] text-[15px] leading-relaxed text-white/75">Add your first connection and see its schema in under a minute.</p>
             <div className="mt-8 flex justify-center gap-2.5">
               <a href={APP} className="btn btn-lg bg-white text-[#1c1c1c] hover:bg-white/90">Get started <ArrowRight size={15} /></a>
-              <a href="#product" className="btn btn-lg border border-white/30 text-white hover:bg-white/10">Explore features</a>
+              <a href="#download" className="btn btn-lg border border-white/30 text-white hover:bg-white/10"><Download size={15} /> Download for {PLATFORM_LABEL[detectPlatform()]}</a>
             </div>
           </div>
         </div>
@@ -335,7 +406,7 @@ function Footer() {
   const cols = [
     { h: 'Product', l: [['Databases', '#product'], ['Schema diagram', '#dashboard'], ['SQL console', '#dashboard'], ['Query history', '#product']] },
     { h: 'Engines', l: (Object.keys(ENGINES) as EngineId[]).map((id) => [ENGINES[id].label, '#engines']) },
-    { h: 'Workspace', l: [['Open app', APP], ['How it works', '#workflow']] },
+    { h: 'Workspace', l: [['Open app', APP], ['How it works', '#film'], ['Download', '#download']] },
   ];
   return (
     <footer className="border-t border-line pb-10 pt-14">
@@ -343,7 +414,7 @@ function Footer() {
         <div className="grid gap-10 md:grid-cols-[1.5fr_1fr_1fr_1fr]">
           <div>
             <Logo size={26} />
-            <p className="mt-3 max-w-[280px] text-[13px] leading-relaxed text-ink-muted">One workspace for PostgreSQL, MySQL, MongoDB and Oracle.</p>
+            <p className="mt-3 max-w-[280px] text-[13px] leading-relaxed text-ink-muted">One workspace for PostgreSQL, MySQL, MongoDB and Oracle. On the web and on your desktop.</p>
           </div>
           {cols.map((c) => (
             <div key={c.h}>

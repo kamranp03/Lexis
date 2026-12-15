@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, Loader2, Lock } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
+import { Notice } from '../ui/controls';
 import { createConnection, updateConnection, getConnections, getDrivers, errorMessage, type Drivers, type ConnectionConfig } from '../../api/client';
 import { ENGINES, type EngineId } from '../../lib/engines';
 import { EngineTile } from '../../components/brand/EngineTile';
@@ -241,10 +242,12 @@ export function ConnectionModal() {
           </div>
 
           {/* Outside the scroll area, so it's always visible */}
-          {error && <p className="mx-6 mb-3 shrink-0 rounded-[8px] border border-neg/20 bg-neg-bg px-3 py-2 text-[12.5px] text-neg">{error}</p>}
+          {error && <div className="mx-6 mb-3 shrink-0"><Notice tone="error">{error}</Notice></div>}
 
           <div className="flex shrink-0 items-center gap-2 border-t border-line bg-subtle px-6 py-3.5">
-            <span className="flex items-center gap-1.5 text-[11.5px] text-ink-faint"><Lock size={11} /> {isWeb ? 'Encrypted on the Lexis server' : 'Stored on this computer, encrypted'}</span>
+            <button type="button" onClick={() => useAppStore.getState().setPrivacyOpen(true)} className="flex items-center gap-1.5 text-[11.5px] text-ink-faint hover:text-ink-muted" title="How Lexis handles your data">
+              <Lock size={11} /> {isWeb ? 'Password encrypted. Your rows are never stored.' : 'Stored on this computer, encrypted'}
+            </button>
             <button type="button" className="btn btn-ghost ml-auto" onClick={close}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={loading || (isWeb ? !uri.trim() : !name)}>
               {loading && <Loader2 size={13} className="animate-spin" />}

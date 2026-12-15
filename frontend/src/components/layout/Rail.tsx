@@ -1,83 +1,208 @@
-import { useState, type ReactNode } from 'react';
-import { Database, Workflow, SquareTerminal, History, Moon, Sun, Home, Bot, LogOut, PanelLeftOpen, PanelLeftClose } from 'lucide-react';
-import { DESKTOP, logout } from '../../api/client';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Database, Workflow, SquareTerminal, History, Moon, Sun, Home, Settings, LogOut,
+  PanelLeftOpen, PanelLeftClose, ShieldCheck, ChevronsUpDown, Monitor, Download,
+} from 'lucide-react';
+import { DOWNLOAD_URL } from '../../lib/download';
+import { DESKTOP, logout, onActivity } from '../../api/client';
 import { useAppStore, type View } from '../../stores/appStore';
 import { LogoMark } from '../brand/Logo';
 
-const items: { id: View; icon: typeof Database; label: string }[] = [
+const NAV: { id: View; icon: typeof Database; label: string }[] = [
   { id: 'databases', icon: Database, label: 'Databases' },
-  { id: 'schema', icon: Workflow, label: 'Schema diagram' },
+  { id: 'schema', icon: Workflow, label: 'Schema' },
   { id: 'console', icon: SquareTerminal, label: 'SQL console' },
-  { id: 'history', icon: History, label: 'Query history' },
-  { id: 'ai', icon: Bot, label: 'AI settings' },
+  { id: 'history', icon: History, label: 'History' },
 ];
 
-const EXPANDED_KEY = 'lexis-rail-expanded';
-
-/** Left sidebar: icons only, or wide with names (remembered per browser / app). */
+/**
+ * Left sidebar. Collapsed it shows icons; clicking any of them opens it over the page
+ * (the page doesn't shift). Clicking anywhere outside, or Esc, closes it again.
+ * Top: logo + collapse. Middle: the four workspace pages. Bottom: Settings and the account menu.
+ */
 export function Rail() {
-  const { view, setView, darkMode, toggleDarkMode, user } = useAppStore();
-  const [expanded, setExpanded] = useState(() => localStorage.getItem(EXPANDED_KEY) === '1');
+  const { view, setView } = useAppStore();
+  const [expanded, setExpanded] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
+  const busy = useBusy();
 
-  const toggle = () => {
-    localStorage.setItem(EXPANDED_KEY, expanded ? '0' : '1');
-    setExpanded(!expanded);
-  };
+  useEffect(() => {
+    if (!expanded) return;
+    const onDown = (e: MouseEvent) => { if (!navRef.current?.contains(e.target as Node)) setExpanded(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setExpanded(false); };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+  }, [expanded]);
+
+  /** Clicking an item goes there; if the sidebar was closed it also opens, so the labels are visible. */
+  const go = (v: View) => { setView(v); if (!expanded) setExpanded(true); };
 
   return (
-    <nav
-      className={`flex shrink-0 flex-col gap-1 border-r border-line bg-surface px-2.5 py-3 transition-[width] duration-150 ${expanded ? 'w-[196px]' : 'w-[56px]'}`}
-      aria-label="Main"
-    >
-      <div className={`mb-3 flex items-center gap-2.5 ${expanded ? 'px-1' : 'justify-center'}`}>
-        <LogoMark size={28} />
-        {expanded && <span className="font-display text-[15px] font-semibold tracking-[-0.02em] text-ink">Lexis</span>}
-      </div>
+    // The 60px slot keeps the layout fixed; the panel itself widens over the content.
+    <div className="relative w-[60px] shrink-0" data-tour="rail">
+      <nav
+        ref={navRef}
+        className={`absolute inset-y-0 left-0 z-40 flex flex-col border-r border-line bg-surface py-3 transition-[width,box-shadow] duration-200 ease-[var(--ease-out-quint)] ${
+          expanded ? 'w-[228px] px-3 shadow-e3' : 'w-[60px] px-2.5'
+        }`}
+        aria-label="Main"
+      >
+        {/* Brand */}
+        <div className={`mb-5 flex h-9 items-center ${expanded ? 'gap-2.5 pl-1' : 'justify-center'}`}>
+          {expanded ? (
+            <>
+              <span title={busy ? 'Working…' : undefined}><LogoMark size={28} animated={busy} /></span>
+              <span className="font-display text-[15px] font-semibold tracking-[-0.02em] text-ink">Lexis</span>
+              <button className="icon-btn ml-auto" onClick={() => setExpanded(false)} title="Close sidebar (Esc)" aria-label="Close sidebar">
+                <PanelLeftClose size={16} strokeWidth={1.75} />
+              </button>
+            </>
+          ) : (
+            <button onClick={() => setExpanded(true)} className="group relative flex h-9 w-9 items-center justify-center rounded-[9px]" title="Open sidebar" aria-label="Open sidebar">
+              <span className="transition-opacity group-hover:opacity-0"><LogoMark size={28} animated={busy} /></span>
+              <PanelLeftOpen size={17} strokeWidth={1.75} className="absolute text-ink-muted opacity-0 transition-opacity group-hover:opacity-100" />
+            </button>
+          )}
+        </div>
 
-      {items.map(({ id, icon: Icon, label }) => (
-        <RailButton key={id} expanded={expanded} label={label} active={view === id} onClick={() => setView(id)}>
-          <Icon size={17} strokeWidth={1.75} />
-        </RailButton>
-      ))}
+        {expanded && <div className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-faint">Workspace</div>}
+        <div className="flex flex-col gap-0.5">
+          {NAV.map(({ id, icon: Icon, label }) => (
+            <NavButton key={id} tour={id} expanded={expanded} label={label} active={view === id} onClick={() => go(id)}>
+              <Icon size={17} strokeWidth={1.75} />
+            </NavButton>
+          ))}
+        </div>
 
-      <div className="mt-auto flex flex-col gap-1">
-        {user && (
-          <RailButton expanded={expanded} label="Log out" title={`Log out (${user.email})`} onClick={logout}>
-            <LogOut size={16} strokeWidth={1.75} />
-          </RailButton>
-        )}
-        {/* The website's home page; the desktop app has none */}
-        {!DESKTOP && (
-          <RailButton expanded={expanded} label="Back to site" onClick={() => { window.location.href = '/'; }}>
-            <Home size={16} strokeWidth={1.75} />
-          </RailButton>
-        )}
-        <RailButton expanded={expanded} label={darkMode ? 'Light theme' : 'Dark theme'} onClick={toggleDarkMode}>
-          {darkMode ? <Sun size={16} strokeWidth={1.75} /> : <Moon size={16} strokeWidth={1.75} />}
-        </RailButton>
-        <RailButton expanded={expanded} label={expanded ? 'Collapse sidebar' : 'Expand sidebar'} onClick={toggle}>
-          {expanded ? <PanelLeftClose size={16} strokeWidth={1.75} /> : <PanelLeftOpen size={16} strokeWidth={1.75} />}
-        </RailButton>
-      </div>
-    </nav>
+        <div className="mt-auto flex flex-col gap-0.5">
+          <NavButton tour="settings" expanded={expanded} label="Settings" active={view === 'settings' || view === 'ai'} onClick={() => go('settings')}>
+            <Settings size={17} strokeWidth={1.75} />
+          </NavButton>
+          <div className="my-2 h-px bg-line" />
+          <AccountMenu expanded={expanded} onOpen={() => setExpanded(true)} />
+        </div>
+      </nav>
+    </div>
   );
 }
 
-function RailButton({ expanded, label, title, active = false, onClick, children }: {
-  expanded: boolean; label: string; title?: string; active?: boolean; onClick: () => void; children: ReactNode;
+function NavButton({ tour, expanded, label, active, onClick, children }: {
+  tour: string; expanded: boolean; label: string; active: boolean; onClick: () => void; children: ReactNode;
 }) {
   return (
     <button
+      data-tour={`nav-${tour}`}
       onClick={onClick}
-      title={title ?? (expanded ? undefined : label)}
+      title={expanded ? undefined : label}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
-      className={`flex h-9 shrink-0 items-center gap-2.5 rounded-[8px] text-[13px] transition-colors ${
-        expanded ? 'w-full px-2.5' : 'w-9 justify-center'
-      } ${active ? 'bg-accent-soft text-accent' : 'text-ink-muted hover:bg-hover hover:text-ink'}`}
+      className={`relative flex h-9 shrink-0 items-center gap-3 rounded-[8px] text-[13.5px] transition-colors ${
+        expanded ? 'w-full px-2.5' : 'w-10 justify-center'
+      } ${active ? 'bg-muted font-medium text-ink' : 'text-ink-muted hover:bg-hover hover:text-ink'}`}
     >
-      <span className="flex shrink-0 items-center justify-center">{children}</span>
+      {active && <span className={`absolute top-2 h-5 w-[3px] rounded-r-full bg-accent ${expanded ? '-left-3' : '-left-2.5'}`} aria-hidden="true" />}
+      <span className={`flex shrink-0 items-center justify-center ${active ? 'text-accent' : ''}`}>{children}</span>
       {expanded && <span className="truncate">{label}</span>}
     </button>
   );
+}
+
+/** Account row (web: email; desktop: this computer) with a menu of the less frequent actions. */
+function AccountMenu({ expanded, onOpen }: { expanded: boolean; onOpen: () => void }) {
+  const { user, darkMode, toggleDarkMode, setPrivacyOpen } = useAppStore();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+  }, [open]);
+
+  const name = user?.email ?? 'This computer';
+  const sub = user ? 'Lexis account' : 'Local workspace';
+  const act = (fn: () => void) => () => { setOpen(false); fn(); };
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => { if (!expanded) onOpen(); setOpen(!open); }}
+        data-tour="account"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={expanded ? undefined : name}
+        className={`flex items-center gap-2.5 rounded-[8px] transition-colors hover:bg-hover ${expanded ? 'w-full px-1.5 py-1.5' : 'h-10 w-10 justify-center'} ${open ? 'bg-hover' : ''}`}
+      >
+        <Avatar email={user?.email} />
+        {expanded && (
+          <>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block truncate text-[12.5px] font-medium text-ink">{name}</span>
+              <span className="block truncate text-[11px] text-ink-faint">{sub}</span>
+            </span>
+            <ChevronsUpDown size={14} className="shrink-0 text-ink-faint" />
+          </>
+        )}
+      </button>
+
+      {open && (
+        <div role="menu" className="pop-enter absolute bottom-full left-0 z-50 mb-2 w-[230px] rounded-[10px] border border-line bg-surface p-1 shadow-e3">
+          <div className="border-b border-line px-2.5 pb-2 pt-1.5">
+            <div className="truncate text-[12.5px] font-medium text-ink">{name}</div>
+            <div className="text-[11px] text-ink-faint">{sub}</div>
+          </div>
+          <div className="pt-1">
+            <MenuItem icon={<ShieldCheck size={14} />} onClick={act(() => setPrivacyOpen(true))}>Your data & privacy</MenuItem>
+            <MenuItem icon={darkMode ? <Sun size={14} /> : <Moon size={14} />} onClick={act(toggleDarkMode)}>{darkMode ? 'Light theme' : 'Dark theme'}</MenuItem>
+            {!DESKTOP && <MenuItem icon={<Download size={14} />} onClick={act(openDownload)}>Get the desktop app</MenuItem>}
+            {!DESKTOP && <MenuItem icon={<Home size={14} />} onClick={act(goToSite)}>Lexis website</MenuItem>}
+          </div>
+          {user && (
+            <div className="mt-1 border-t border-line pt-1">
+              <MenuItem icon={<LogOut size={14} />} onClick={act(logout)}>Log out</MenuItem>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const goToSite = () => window.location.assign('/');
+const openDownload = () => window.open(DOWNLOAD_URL, '_blank', 'noopener');
+
+function Avatar({ email }: { email?: string }) {
+  if (!email) {
+    return <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-ink-muted"><Monitor size={14} /></span>;
+  }
+  return (
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-[12px] font-semibold uppercase text-surface">
+      {email[0]}
+    </span>
+  );
+}
+
+function MenuItem({ icon, onClick, children }: { icon: ReactNode; onClick: () => void; children: ReactNode }) {
+  return (
+    <button role="menuitem" onClick={onClick} className="flex h-8 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-[12.5px] text-ink-2 hover:bg-hover">
+      <span className="text-ink-muted">{icon}</span>{children}
+    </button>
+  );
+}
+
+/** True while any API request is running; waits 300 ms so quick requests don't flicker the logo. */
+function useBusy() {
+  const [count, setCount] = useState(0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => onActivity(setCount), []);
+  useEffect(() => {
+    if (count === 0) { const t = setTimeout(() => setBusy(false), 150); return () => clearTimeout(t); }
+    const t = setTimeout(() => setBusy(true), 300);
+    return () => clearTimeout(t);
+  }, [count]);
+  return busy;
 }

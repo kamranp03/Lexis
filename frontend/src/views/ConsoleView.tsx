@@ -1,16 +1,39 @@
-import { useCallback, useRef, useState } from 'react';
-import { Play, Loader2, BookOpen, Gauge, Wrench, CornerDownLeft, MessageSquareText, Eraser } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Play, Loader2, BookOpen, Gauge, Wrench, CornerDownLeft, MessageSquareText, Eraser, Lock } from 'lucide-react';
+import { LogoMark } from '../components/brand/Logo';
+import { Switch } from '../components/ui/controls';
+import { toast } from '../stores/toastStore';
 import { useAppStore } from '../stores/appStore';
 import { QueryEditor } from '../components/query/QueryEditor';
 import { ResultsPanel } from '../components/results/ResultsPanel';
-import { executeQuery, getHistory, aiExplainResults, aiOptimize, aiFixError, aiNlToQuery } from '../api/client';
-import { engine } from '../lib/engines';
+import { executeQuery, getHistory, aiExplainResults, aiOptimize, aiFixError, aiNlToQuery, errorMessage } from '../api/client';
+import { engine, isReadOnlyQuery } from '../lib/engines';
 
 export function ConsoleView() {
-  const { activeConnection, queryText, queryResult, isExecuting, setQueryText, setQueryResult, setIsExecuting, setHistory, setNotes, setShowConnectionModal } = useAppStore();
+  const { activeConnection, queryText, queryResult, isExecuting, setQueryText, setQueryResult, setIsExecuting, setHistory, setNotes, setShowConnectionModal, prefs, setPrefs, openSettings } = useAppStore();
   const [busy, setBusy] = useState<null | 'explain' | 'optimize' | 'fix' | 'describe'>(null);
   const [prompt, setPrompt] = useState('');
-  const [describeMsg, setDescribeMsg] = useState('');
+  const [describeMsg, setDescribeMsg] = useState<{ tone: 'info'; text: string } | null>(null);
+
+  /** AI request failed: a pop-up with the reason, plus a shortcut when the AI isn't set up. */
+  const aiFailed = (title: string, detail?: string) => {
+    const setup = /AI Settings|API key|sign in|not available/i.test(detail ?? '');
+    toast.error(title, { detail: detail || 'No response came back. Try again.', action: setup ? { label: 'Open AI settings', run: () => openSettings('ai') } : undefined });
+  };
+  const askRef = useRef<HTMLInputElement>(null);
+
+  // "/" jumps to the plain-English bar (unless you're typing somewhere already).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement;
+      if (t.closest('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      askRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [split, setSplit] = useState(() => Number(localStorage.getItem('lexis-split')) || 0.45);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -36,12 +59,13 @@ export function ConsoleView() {
   }, [activeConnection, refreshHistory, setIsExecuting, setQueryResult]);
 
   const explain = async () => {
-    if (!activeConnection || !queryResult) return;
+    if (!activeConnection || !queryResult || !prefs.shareRowsWithAI) return;
     setBusy('explain');
     try {
       const r = await aiExplainResults(activeConnection.id, queryText, queryResult.rows || queryResult.documents || []);
-      setNotes(r.explanation || `Error: ${r.error ?? 'no response'}`);
-    } catch { setNotes('Could not explain these results.'); }
+      if (r.explanation) setNotes(r.explanation);
+      else aiFailed("Couldn't explain these results", r.error);
+    } catch (e) { aiFailed("Couldn't explain these results", errorMessage(e)); }
     setBusy(null);
   };
 
@@ -50,8 +74,9 @@ export function ConsoleView() {
     setBusy('optimize');
     try {
       const r = await aiOptimize(activeConnection.id, queryText);
-      setNotes(r.optimization || `Error: ${r.error ?? 'no response'}`);
-    } catch { setNotes('Could not review this query.'); }
+      if (r.optimization) setNotes(r.optimization);
+      else aiFailed("Couldn't review this query", r.error);
+    } catch (e) { aiFailed("Couldn't review this query", errorMessage(e)); }
     setBusy(null);
   };
 
@@ -65,23 +90,30 @@ export function ConsoleView() {
         const fixed = r.fixed_query.trim();
         setQueryText(fixed); setQueryResult(null);
         setNotes(['Corrected query placed in the editor. Press **Run** to execute it.', '', '```sql', fixed, '```'].join('\n'));
-      } else setNotes(`Error: ${r.error ?? 'No corrected query returned.'}`);
-    } catch { setNotes('Could not correct this query.'); }
+      } else aiFailed("Couldn't fix this query", r.error ?? 'No corrected query came back.');
+    } catch (e) { aiFailed("Couldn't fix this query", errorMessage(e)); }
     setBusy(null);
   };
 
   const describe = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConnection || !prompt.trim()) return;
-    setBusy('describe'); setDescribeMsg('Writing query…');
+    setBusy('describe'); setDescribeMsg(null);
     try {
-      const r = await aiNlToQuery(activeConnection.id, prompt, true);
+      const r = await aiNlToQuery(activeConnection.id, prompt.trim(), true);
       if (r.generated_query) {
-        setQueryText(r.generated_query);
-        setDescribeMsg('');
-        await run(r.generated_query);
-      } else setDescribeMsg(r.error || 'No query produced.');
-    } catch (err) { setDescribeMsg(err instanceof Error ? err.message : 'Request failed'); }
+        const q = r.generated_query;
+        setQueryText(q);
+        // Only queries that read data run by themselves; anything else waits for Run.
+        if (prefs.autoRunNl && isReadOnlyQuery(q, activeConnection.db_type)) {
+          setDescribeMsg(null);
+          await run(q);
+        } else {
+          setQueryResult(null);
+          setDescribeMsg({ tone: 'info', text: isReadOnlyQuery(q, activeConnection.db_type) ? 'Query written. Review it, then press Run.' : 'This query changes data, so it was not run. Review it, then press Run.' });
+        }
+      } else aiFailed("Couldn't write the query", r.error || 'Try describing it differently.');
+    } catch (err) { aiFailed("Couldn't write the query", errorMessage(err)); }
     setBusy(null);
   };
 
@@ -110,8 +142,52 @@ export function ConsoleView() {
   const hasQuery = !!queryText.trim();
   const hasResult = !!queryResult && !queryResult.error;
 
+  const describing = busy === 'describe';
+
   return (
-    <div ref={boxRef} className="flex h-full flex-col gap-0 p-3">
+    <div className="flex h-full flex-col p-3">
+      {/* Ask in plain English: the main way in, so it comes first and stands out */}
+      <form
+        onSubmit={describe}
+        className="card mb-3 shrink-0 overflow-hidden transition-[border-color,box-shadow] focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)]"
+      >
+        <div className="flex items-center gap-3 px-3.5 py-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-accent-soft text-accent">
+            {describing ? <LogoMark size={18} animated /> : <MessageSquareText size={16} strokeWidth={1.75} />}
+          </span>
+          <input
+            ref={askRef}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value.slice(0, 2000))}
+            disabled={describing}
+            aria-label="Ask in plain English"
+            placeholder={`Ask in plain English, e.g. "${isMongo ? 'orders placed this week' : 'top 10 customers by total order value'}"`}
+            className="h-9 min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-faint focus-visible:shadow-none disabled:opacity-60"
+          />
+          {!prompt && !describing && <span className="kbd hidden sm:inline-flex" title="Press / to focus">/</span>}
+          <button type="submit" className="btn btn-dark btn-lg" disabled={!prompt.trim() || describing}>
+            {describing ? 'Writing…' : 'Write query'}
+            {!describing && <CornerDownLeft size={13} className="opacity-70" />}
+          </button>
+        </div>
+        <div className="flex items-center gap-3 border-t border-line bg-subtle px-3.5 py-1.5 text-[11.5px]">
+          {describeMsg ? (
+            <span className="min-w-0 truncate text-ink-muted">{describeMsg.text}</span>
+          ) : describing ? (
+            <span className="text-ink-muted">Reading your schema and writing the query…</span>
+          ) : (
+            <button type="button" className="flex min-w-0 items-center gap-1.5 truncate text-ink-faint hover:text-ink-muted" onClick={() => openSettings('privacy')}>
+              <Lock size={11} className="shrink-0" /> The AI sees table and column names, never your rows.
+            </button>
+          )}
+          <label className="ml-auto flex shrink-0 items-center gap-2 text-ink-muted">
+            Run automatically
+            <Switch label="Run read-only queries automatically" checked={prefs.autoRunNl} onChange={(v) => setPrefs({ autoRunNl: v })} />
+          </label>
+        </div>
+      </form>
+
+      <div ref={boxRef} className="flex min-h-0 flex-1 flex-col">
       {/* Editor */}
       <section className="card flex min-h-0 flex-col overflow-hidden" style={{ height: `${split * 100}%` }}>
         <div className="flex items-center gap-1.5 border-b border-line px-3 py-2">
@@ -121,7 +197,10 @@ export function ConsoleView() {
             <span className="ml-1 flex items-center opacity-70"><CornerDownLeft size={11} /></span>
           </button>
           <span className="mx-1 h-5 w-px bg-line" />
-          <button className="btn btn-ghost" onClick={explain} disabled={!hasResult || !!busy} title="Summarise what the result set shows">
+          <button
+            className="btn btn-ghost" onClick={explain} disabled={!hasResult || !!busy || !prefs.shareRowsWithAI}
+            title={prefs.shareRowsWithAI ? 'Summarise what the result set shows (sends the first 20 rows to the AI)' : 'Turned off in Settings → Privacy & data'}
+          >
             {busy === 'explain' ? <Loader2 size={13} className="animate-spin" /> : <BookOpen size={13} />} Explain
           </button>
           <button className="btn btn-ghost" onClick={optimize} disabled={!hasQuery || !!busy} title="Review the query for performance">
@@ -130,27 +209,12 @@ export function ConsoleView() {
           <button className="btn btn-ghost" onClick={fix} disabled={!hasQuery || !!busy || isExecuting} title="Correct errors in the query">
             {busy === 'fix' ? <Loader2 size={13} className="animate-spin" /> : <Wrench size={13} />} Fix
           </button>
-          <button className="btn btn-ghost" onClick={() => setQueryText('')} disabled={!hasQuery} title="Clear editor"><Eraser size={13} /></button>
+          <button className="btn btn-ghost" onClick={() => setQueryText('')} disabled={!hasQuery} title="Clear editor" aria-label="Clear editor"><Eraser size={13} /></button>
           <div className="ml-auto flex items-center gap-2 text-[11.5px] text-ink-faint">
             <span>{engine(activeConnection.db_type).label} · {isMongo ? 'JSON' : 'SQL'}</span>
             <span className="kbd">Ctrl</span><span className="kbd">↵</span>
           </div>
         </div>
-
-        <form onSubmit={describe} className="flex items-center gap-2 border-b border-line bg-subtle px-3 py-1.5">
-          <MessageSquareText size={14} className="shrink-0 text-ink-faint" />
-          <input
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            disabled={busy === 'describe'}
-            placeholder={`Describe a query in plain words, e.g. "${isMongo ? 'orders placed this week' : 'top 10 customers by total order value'}"`}
-            className="h-7 min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink-faint"
-          />
-          {describeMsg && <span className="max-w-[40%] truncate text-[11.5px] text-ink-muted">{describeMsg}</span>}
-          <button type="submit" className="btn btn-outline btn-sm" disabled={!prompt.trim() || busy === 'describe'}>
-            {busy === 'describe' ? <Loader2 size={12} className="animate-spin" /> : null} Write query
-          </button>
-        </form>
 
         <div className="min-h-0 flex-1">
           <QueryEditor onExecute={() => run()} />
@@ -166,6 +230,7 @@ export function ConsoleView() {
       <section className="card min-h-0 flex-1 overflow-hidden">
         <ResultsPanel />
       </section>
+      </div>
     </div>
   );
 }
