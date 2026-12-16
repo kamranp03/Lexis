@@ -12,6 +12,8 @@ import { AuthGate } from './components/auth/AuthGate.tsx'
 // The desktop app (window.__LEXIS__ set by the app shell) always opens the workspace.
 const isApp = window.location.pathname.startsWith('/app') || !!window.__LEXIS__
 if (!isApp) document.documentElement.classList.remove('dark')
+// The workspace is a fixed app frame: only its panels scroll, never the page itself (see .lx-app in index.css).
+else document.documentElement.classList.add('lx-app')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

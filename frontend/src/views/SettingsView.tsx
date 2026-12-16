@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { SlidersHorizontal, Cpu, ShieldCheck, UserRound, Info, Sun, Moon, Monitor, Trash2, LogOut, Download } from 'lucide-react';
-import { DOWNLOAD_URL } from '../lib/download';
+import { DOWNLOAD_PAGE } from '../lib/download';
 import { useAppStore, type SettingsSection, type ThemePref } from '../stores/appStore';
 import { AISettingsView } from './AISettingsView';
 import { PrivacyFacts } from '../components/privacy/Privacy';
@@ -161,7 +161,7 @@ function Account() {
       <div className="card">
         <SettingRow title="Email" description={user?.email ?? ''} />
         <SettingRow title="Desktop app" description="Adds local and private databases and fully offline AI. Windows and macOS.">
-          <a className="btn btn-outline btn-sm" href={DOWNLOAD_URL} target="_blank" rel="noopener noreferrer"><Download size={12} /> Download</a>
+          <a className="btn btn-outline btn-sm" href={DOWNLOAD_PAGE} target="_blank" rel="noopener noreferrer"><Download size={12} /> Download</a>
         </SettingRow>
         <SettingRow title="Sign out" description="Sign out of Lexis on this browser.">
           <button className="btn btn-outline btn-sm" onClick={logout}><LogOut size={12} /> Sign out</button>

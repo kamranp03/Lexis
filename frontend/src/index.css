@@ -239,3 +239,10 @@
   .boot-splash .boot-track::after, .view-enter, .panel-enter, .pop-enter, .rise { animation: none; }
   @keyframes lx-breathe { 50% { opacity: .45; } }
 }
+
+/* ─── Workspace frame ───
+   The app fills the window and never scrolls as a whole; panels scroll inside it.
+   overscroll-behavior also stops trackpad swipes from sliding the page (back/forward gesture)
+   and the bounce that showed white space around the app. */
+html.lx-app, html.lx-app body, html.lx-app #root { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.lx-app * { overscroll-behavior-x: none; }

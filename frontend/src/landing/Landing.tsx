@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FaApple, FaWindows } from 'react-icons/fa';
 import {
   ArrowRight, ArrowUpRight, Database, Activity, Workflow, SquareTerminal, History, Download, FileJson,
@@ -11,11 +11,16 @@ import { Scenery } from './Scenery';
 import { OverviewCard, StatCard, MiniTable, AppMock, type MockTab } from './Mocks';
 import { T_USERS, T_ORDERS } from './data';
 import { ProductFilm } from './ProductFilm';
-import { DOWNLOAD_URL, detectPlatform, PLATFORM_LABEL } from '../lib/download';
+import { DOWNLOADS, RELEASES_URL, detectPlatform } from '../lib/download';
 
 const APP = '/app';
 
 export function Landing() {
+  // Links like /#download arrive before the sections exist; scroll once they're rendered.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (id) requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
+  }, []);
   return (
     <div className="min-h-screen bg-app text-ink-2 [font-size:14px]">
       <Nav />
@@ -339,8 +344,8 @@ function Details() {
 function DownloadSection() {
   const platform = detectPlatform();
   const options = [
-    { id: 'windows' as const, label: 'Windows', note: 'Windows 10 and 11 · installer (.exe)', Icon: FaWindows },
-    { id: 'mac' as const, label: 'macOS', note: 'Apple silicon (M1 and newer) · disk image (.dmg)', Icon: FaApple },
+    { id: 'windows' as const, Icon: FaWindows },
+    { id: 'mac' as const, Icon: FaApple },
   ];
   return (
     <section id="download" className="py-20">
@@ -359,20 +364,34 @@ function DownloadSection() {
             </ul>
           </div>
           <div className="flex flex-col justify-center gap-3">
-            {options.map(({ id, label, note, Icon }) => (
-              <a
-                key={id} href={DOWNLOAD_URL} target="_blank" rel="noopener noreferrer"
-                className={`group flex items-center gap-4 rounded-[14px] border p-5 transition-colors ${id === platform ? 'border-ink bg-ink text-surface' : 'border-line bg-subtle text-ink hover:border-line-strong'}`}
-              >
-                <Icon size={26} className="shrink-0" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium">Download for {label}</span>
-                  <span className={`block text-[12.5px] ${id === platform ? 'text-surface/70' : 'text-ink-muted'}`}>{note}</span>
-                </span>
-                <Download size={17} className="shrink-0 transition-transform group-hover:translate-y-0.5" />
-              </a>
-            ))}
-            <p className="mt-1 text-[12.5px] text-ink-faint">Prefer the browser? <a href={APP} className="text-ink-muted underline decoration-line-strong underline-offset-2 hover:text-ink">Open the web workspace</a> for cloud databases.</p>
+            {options.map(({ id, Icon }) => {
+              const d = DOWNLOADS[id];
+              const primary = id === platform;
+              return (
+                <a
+                  key={id} href={d.url} download
+                  className={`group flex items-center gap-4 rounded-[14px] border p-5 transition-colors ${primary ? 'border-ink bg-ink text-surface' : 'border-line bg-subtle text-ink hover:border-line-strong'}`}
+                >
+                  <Icon size={26} className="shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-medium">Download for {d.label}</span>
+                    <span className={`block text-[12.5px] ${primary ? 'text-surface/70' : 'text-ink-muted'}`}>{d.note}</span>
+                  </span>
+                  <Download size={17} className="shrink-0 transition-transform group-hover:translate-y-0.5" />
+                </a>
+              );
+            })}
+
+            {/* The beta isn't code-signed yet, so each system asks once before opening it. */}
+            <div className="mt-1 rounded-[12px] border border-line bg-subtle px-4 py-3 text-[12.5px] leading-relaxed text-ink-muted">
+              <div className="font-medium text-ink-2">Opening the beta for the first time</div>
+              <p className="mt-1"><b className="font-medium text-ink-2">Windows:</b> if you see "Windows protected your PC", click <b className="font-medium text-ink-2">More info</b>, then <b className="font-medium text-ink-2">Run anyway</b>.</p>
+              <p className="mt-0.5"><b className="font-medium text-ink-2">macOS:</b> right-click Lexis in Applications and choose <b className="font-medium text-ink-2">Open</b>, then <b className="font-medium text-ink-2">Open</b> again.</p>
+            </div>
+            <p className="text-[12.5px] text-ink-faint">
+              Prefer the browser? <a href={APP} className="text-ink-muted underline decoration-line-strong underline-offset-2 hover:text-ink">Open the web workspace</a> for cloud databases.
+              {' '}<a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline decoration-line-strong underline-offset-2 hover:text-ink">All versions</a>
+            </p>
           </div>
         </div>
       </Container>
@@ -392,7 +411,7 @@ function Cta() {
             <p className="mx-auto mt-4 max-w-[460px] text-[15px] leading-relaxed text-white/75">Add your first connection and see its schema in under a minute.</p>
             <div className="mt-8 flex justify-center gap-2.5">
               <a href={APP} className="btn btn-lg bg-white text-[#1c1c1c] hover:bg-white/90">Get started <ArrowRight size={15} /></a>
-              <a href="#download" className="btn btn-lg border border-white/30 text-white hover:bg-white/10"><Download size={15} /> Download for {PLATFORM_LABEL[detectPlatform()]}</a>
+              <a href={DOWNLOADS[detectPlatform()].url} download className="btn btn-lg border border-white/30 text-white hover:bg-white/10"><Download size={15} /> Download for {DOWNLOADS[detectPlatform()].label}</a>
             </div>
           </div>
         </div>

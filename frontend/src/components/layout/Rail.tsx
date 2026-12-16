@@ -3,7 +3,7 @@ import {
   Database, Workflow, SquareTerminal, History, Moon, Sun, Home, Settings, LogOut,
   PanelLeftOpen, PanelLeftClose, ShieldCheck, ChevronsUpDown, Monitor, Download,
 } from 'lucide-react';
-import { DOWNLOAD_URL } from '../../lib/download';
+import { DOWNLOAD_PAGE } from '../../lib/download';
 import { DESKTOP, logout, onActivity } from '../../api/client';
 import { useAppStore, type View } from '../../stores/appStore';
 import { LogoMark } from '../brand/Logo';
@@ -16,8 +16,10 @@ const NAV: { id: View; icon: typeof Database; label: string }[] = [
 ];
 
 /**
- * Left sidebar. Collapsed it shows icons; clicking any of them opens it over the page
- * (the page doesn't shift). Clicking anywhere outside, or Esc, closes it again.
+ * Left sidebar. Collapsed it shows icons. Clicking an icon goes there and opens the sidebar;
+ * open, it takes real space (the page moves right, nothing is hidden behind it) and stays open
+ * while you switch sections. Clicking into the page (anywhere outside the sidebar) or Esc closes
+ * it, and the page gets its full width back.
  * Top: logo + collapse. Middle: the four workspace pages. Bottom: Settings and the account menu.
  */
 export function Rail() {
@@ -35,17 +37,15 @@ export function Rail() {
     return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
   }, [expanded]);
 
-  /** Clicking an item goes there; if the sidebar was closed it also opens, so the labels are visible. */
-  const go = (v: View) => { setView(v); if (!expanded) setExpanded(true); };
+  /** Go there and keep the sidebar open, so you can move between sections. It closes when you click into the page. */
+  const go = (v: View) => { setView(v); setExpanded(true); };
 
   return (
-    // The 60px slot keeps the layout fixed; the panel itself widens over the content.
-    <div className="relative w-[60px] shrink-0" data-tour="rail">
+    // Takes real width in the layout, so the page beside it shrinks instead of being covered.
+    <div className={`relative shrink-0 transition-[width] duration-200 ease-[var(--ease-out-quint)] ${expanded ? 'w-[228px]' : 'w-[60px]'}`} data-tour="rail">
       <nav
         ref={navRef}
-        className={`absolute inset-y-0 left-0 z-40 flex flex-col border-r border-line bg-surface py-3 transition-[width,box-shadow] duration-200 ease-[var(--ease-out-quint)] ${
-          expanded ? 'w-[228px] px-3 shadow-e3' : 'w-[60px] px-2.5'
-        }`}
+        className={`flex h-full flex-col border-r border-line bg-surface py-3 ${expanded ? 'px-3' : 'px-2.5'}`}
         aria-label="Main"
       >
         {/* Brand */}
@@ -173,7 +173,7 @@ function AccountMenu({ expanded, onOpen }: { expanded: boolean; onOpen: () => vo
 }
 
 const goToSite = () => window.location.assign('/');
-const openDownload = () => window.open(DOWNLOAD_URL, '_blank', 'noopener');
+const openDownload = () => window.open(DOWNLOAD_PAGE, '_blank', 'noopener');
 
 function Avatar({ email }: { email?: string }) {
   if (!email) {
